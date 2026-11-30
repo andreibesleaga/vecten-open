@@ -8,7 +8,8 @@ Build (Node.js 22.13 or later; the output goes to `www/`, which git ignores):
 
     ./build.sh
 
-Rebuild the items after `docs/` changes: `./make-items.sh`, then commit `content/`.
+The build first makes the items in `content/` from `../docs/` (`make-items.sh`), so it always
+carries the current docs. `content/` is not committed.
 
 Delete it: remove this folder. Nothing outside it refers to it.
 
@@ -16,8 +17,10 @@ The items are copies of the docs pages under the repository's Apache-2.0 licence
 same; only these changes were made: links between pages and to files outside `docs/` were
 rewritten (`GLOSSARY.md` to `glossary.md`, `../x` to the file on GitHub), the anchors of three
 `GLOSSARY.md#...` links were dropped because the glossary has no such headings, and three example
-addresses (`jane@example.com`, `ana@example.com`, `sample@example.test`) were written
-`jane[at]example.com` because the tool refuses e-mail addresses in a page. Two pages are left out, and
+addresses are written differently because the tool refuses e-mail addresses in a page: the
+invitation command reads `--email "$INVITEE_EMAIL"` (set the variable to the invitee's address),
+and `ana@example.com` and `sample@example.test`, which appear inside data examples, are written
+`ana[at]example.com` and `sample[at]example.test`. Two pages are left out, and
 links to them go to the file on GitHub: `extensions-private-git.md`, whose install commands
 (`git+https://...git@v1.2.0`) match that same check and must stay as they are; and `releasing.md`,
 whose page is larger than the tool's limit of 100 KB for one HTML page.

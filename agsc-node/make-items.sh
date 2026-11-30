@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuilds content/ from ../docs. Run from this folder: ./make-items.sh
+# Makes content/ (git-ignored) from ../docs. build.sh runs it; to run it alone: ./make-items.sh
 # The only changes to the text are listed in README.md.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -38,8 +38,12 @@ for f in content/concepts/*.md; do
   # links between docs pages: GLOSSARY.md -> glossary.md, README.md -> the page on GitHub
   edit "$f" "s#\]\((extensions-private-git|releasing)\.md(\#[a-z0-9-]*)?\)#](${REPO}/docs/\1.md\2)#g"
   edit "$f" "s#\]\(GLOSSARY\.md(\#[a-z0-9-]*)?#](glossary.md#g; s#\]\(README\.md\)#](${REPO}/docs/README.md)#g"
-  # two placeholder e-mail addresses in examples would fail the node's no-personal-data check
-  edit "$f" 's#(jane|ana)@example\.com#\1[at]example.com#g; s#sample@example\.test#sample[at]example.test#g'
+  # the node's check refuses e-mail addresses in a page. The invitation command takes the address
+  # from a shell variable, so the example still runs when copied; the two addresses inside data
+  # examples are written with [at].
+  edit "$f" '/user add --email jane@example\.com/s#invites a person#invites the person whose address is in `INVITEE_EMAIL`#'
+  edit "$f" 's#--email jane@example\.com#--email "$INVITEE_EMAIL"#g'
+  edit "$f" 's#ana@example\.com#ana[at]example.com#g; s#sample@example\.test#sample[at]example.test#g'
   edit "$f" 's/^status: draft$/status: stable/'
 done
 edit content/index.md 's/^status: draft$/status: stable/'
