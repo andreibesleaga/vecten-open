@@ -77,6 +77,12 @@ the windbag comment linter. Run `uv run windbag check --staged` before committin
 pull request; `make comments` runs that check locally on your committed branch. To audit existing comments too, run `uv run windbag check --all`. Both checks use
 windbag's default rules.
 
+CI also scans the commits a pull request adds for secrets with gitleaks, audits `uv.lock` for
+known vulnerabilities with `uv audit`, and runs CodeQL. A test fixture that has to look like a
+secret carries a `gitleaks:allow` comment on its line. An advisory with no fix that does not
+reach Vecten is waived in the audit job with `--ignore-until-fixed <id>` and a comment saying
+why.
+
 To enable the supplied pre-commit hook in a fresh clone, run
 `git config --local core.hooksPath .githooks`. If you already use hooks, add
 `uv run --locked windbag check --staged` to your existing pre-commit hook.

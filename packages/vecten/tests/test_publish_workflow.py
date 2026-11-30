@@ -295,8 +295,17 @@ def test_candidate_tags_once_pushed_stay_where_they_are():
 
 def test_only_the_publishing_jobs_hold_write_permissions():
     assert WORKFLOW["permissions"] == {"contents": "read"}
-    assert JOBS["packages"]["permissions"] == {"contents": "read", "id-token": "write"}
-    assert JOBS["images"]["permissions"] == {"contents": "read", "packages": "write"}
+    assert JOBS["packages"]["permissions"] == {
+        "contents": "read",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert JOBS["images"]["permissions"] == {
+        "contents": "read",
+        "packages": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
     assert JOBS["release-page"]["permissions"] == {"contents": "write"}
     for name in JOBS.keys() - PUBLISHING - {"release-page"}:
         assert "write" not in str(JOBS[name].get("permissions", {})), name
@@ -333,7 +342,18 @@ def test_images_are_pushed_to_the_published_registry_under_the_refs_version():
 
 def test_a_build_push_takes_no_input_beyond_the_image_it_builds():
     for step in build_pushes():
-        assert set(step["with"]) == {"context", "file", "platforms", "push", "tags", "build-args"}
+        assert set(step["with"]) == {
+            "context",
+            "file",
+            "platforms",
+            "push",
+            "tags",
+            "build-args",
+            "provenance",
+            "sbom",
+        }
+        assert step["with"]["provenance"] == "mode=max"
+        assert step["with"]["sbom"] is True
 
 
 def test_the_build_arguments_are_those_build_images_passes(invoke):
@@ -356,6 +376,9 @@ def test_the_build_arguments_are_those_build_images_passes(invoke):
             assert computed[output] == passed[name]
 
 
+ATTEST = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
+
+
 # The job that can push images runs these actions, by these commits, and no other step but the
 # shell steps below; a change to either is a change to what holds the registry credential.
 IMAGE_JOB_ACTIONS = [
@@ -367,8 +390,10 @@ IMAGE_JOB_ACTIONS = [
     "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
     None,
     "docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc",
+    ATTEST,
     None,
     "docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc",
+    ATTEST,
 ]
 IMAGE_JOB_SHELL = """\
 pattern='^v[0-9]+\\.[0-9]+\\.[0-9]+(rc[0-9]+)?$'
@@ -437,9 +462,11 @@ def test_each_image_is_pushed_only_when_its_own_check_found_no_tag():
     assert steps.index(airflow) < steps.index(mcp)
     assert airflow["with"]["file"] == "images/airflow/Dockerfile"
     # Every other step runs under the implicit success(): a failed airflow build stops the job.
+    # An image's attestation runs exactly when its build ran, as it signs that build's digest.
+    conditional = (airflow, mcp, *attestations("images"))
     for step in steps:
         assert "continue-on-error" not in step, step
-        assert "if" not in step or step in (airflow, mcp), step
+        assert "if" not in step or step in conditional, step
 
 
 FAKE_DOCKER = """\
@@ -761,3 +788,34 @@ def test_a_lookup_that_cannot_answer_is_never_read_as_absent(tmp_path, status, o
     assert result.returncode != 0
     assert calls == [LOOKUP]
     assert output in result.stderr
+
+
+def attestations(job):
+    return [s for s in JOBS[job]["steps"] if s.get("uses", "").startswith(ATTEST)]
+
+
+def test_the_wheels_are_attested_before_they_are_published():
+    steps = JOBS["packages"]["steps"]
+    (attest,) = attestations("packages")
+    assert attest["with"] == {"subject-path": "dist/*"}
+    names = [s.get("uses", s.get("run", "")) for s in steps]
+    build = next(i for i, n in enumerate(names) if n.startswith("uv build"))
+    publish = next(i for i, n in enumerate(names) if "uv publish" in n)
+    assert build < steps.index(attest) < publish
+
+
+def test_each_pushed_image_is_attested_by_the_digest_its_build_pushed():
+    from vecten.stack.up import PUBLISHED_REGISTRY
+
+    builds = build_pushes()
+    attests = attestations("images")
+    assert len(attests) == len(builds) == 2
+    for build, attest, name in zip(builds, attests, ("vecten-airflow", "vecten-mcp"), strict=True):
+        steps = JOBS["images"]["steps"]
+        assert steps.index(attest) == steps.index(build) + 1
+        assert attest["if"] == build["if"]
+        assert attest["with"] == {
+            "subject-name": f"{PUBLISHED_REGISTRY}/{name}",
+            "subject-digest": f"${{{{ steps.{build['id']}.outputs.digest }}}}",
+            "push-to-registry": True,
+        }

@@ -5,6 +5,11 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Added
+
+- Wheels and images carry signed build provenance, and images an SBOM;
+  [SECURITY.md](SECURITY.md#verifying-a-release) shows how to verify them.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

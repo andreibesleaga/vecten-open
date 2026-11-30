@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import yaml
@@ -41,3 +42,47 @@ def test_ci_type_checks_everything_with_no_baseline():
     assert "uv run ty check" in runs
     assert not any("baseline" in run for run in runs)
     assert not (REPO / ".ty-baseline.json").exists()
+
+
+def _ci_jobs():
+    return yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
+
+
+def _runs(job):
+    return "\n".join(step.get("run", "") for step in job["steps"])
+
+
+def test_ci_requires_the_secrets_scan_and_the_dependency_audit():
+    assert {"secrets", "audit"} <= set(_ci_jobs()["required"]["needs"])
+
+
+def test_the_secrets_scan_runs_a_checksum_verified_gitleaks_over_the_change_only():
+    job = _ci_jobs()["secrets"]
+    (install,) = [s for s in job["steps"] if "GITLEAKS_SHA256" in s.get("env", {})]
+    assert re.fullmatch(r"[0-9a-f]{64}", install["env"]["GITLEAKS_SHA256"])
+    assert re.fullmatch(r"\d+\.\d+\.\d+", install["env"]["GITLEAKS_VERSION"])
+    assert "sha256sum --check --strict" in install["run"]
+    runs = _runs(job)
+    assert '--log-opts="$base..$GITHUB_SHA"' in runs
+    assert "--redact" in runs
+    (checkout,) = [s for s in job["steps"] if "actions/checkout@" in s.get("uses", "")]
+    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+
+
+def test_the_dependency_audit_reads_the_lock_with_a_pinned_uv():
+    job = _ci_jobs()["audit"]
+    (setup,) = [s for s in job["steps"] if "astral-sh/setup-uv@" in s.get("uses", "")]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", setup["with"]["version"])
+    assert "uv audit --locked --preview-features audit-command" in _runs(job)
+
+
+def test_codeql_analyses_python_and_the_workflows_with_pinned_actions():
+    text = (REPO / ".github" / "workflows" / "codeql.yml").read_text()
+    workflow = yaml.safe_load(text)
+    assert workflow["permissions"] == {"contents": "read"}
+    (job,) = workflow["jobs"].values()
+    assert job["permissions"] == {"contents": "read", "security-events": "write"}
+    assert job["strategy"]["matrix"]["language"] == ["python", "actions"]
+    uses = re.findall(r"uses: (\S+)", text)
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", u) for u in uses)
+    assert {"pull_request", "push", "schedule"} <= set(workflow[True])
