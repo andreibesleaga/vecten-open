@@ -12,9 +12,10 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Fixed
 
-- `vecten update` no longer depends on your own Git config. With tag signing on it failed, and
-  with a global ignore matching a template file (such as `.env*`) it silently dropped the
-  upstream change to that file without reporting a conflict.
+- `vecten update` no longer depends on your own Git setup. With tag signing on it failed. With a
+  global ignore matching a template file (such as `.env*`), global hooks or whitespace fixing,
+  it could drop an upstream change or alter files without reporting a conflict. It now needs
+  Git 2.31 or later.
 
 ## [0.1.2] - 2026-11-26
 
