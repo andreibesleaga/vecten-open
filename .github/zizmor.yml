@@ -1,0 +1,8 @@
+# zizmor's configuration; `make workflows` and CI run it over .github/workflows.
+rules:
+  cache-poisoning:
+    ignore:
+      # ci.yml builds and tests but publishes nothing, so a poisoned cache can fail a check and
+      # reach no user. The jobs that publish, in publish.yml, restore no cache, and
+      # test_publishing_jobs_restore_no_cache holds them to it.
+      - ci.yml
