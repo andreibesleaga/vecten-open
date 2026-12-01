@@ -39,6 +39,14 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   `deploy/terraform/azure` root with Terraform's `azurerm` state backend, workflows that sign in
   to Azure with the job's OIDC token and hold no Azure secret, and an Azure section in
   `docs/runbook.md`, from what bootstrap creates to restoring a server from its final dump.
+- `vecten guide cloud` and `guide domain` walk through an Azure subscription, the `az` login and
+  an Azure DNS zone, and `vecten estimate` prices Azure from its list prices in
+  `germanywestcentral`; each cloud's figures carry the date they were read.
+
+### Fixed
+
+- `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
+  cloud's module deploys for it, rather than at that component's standard VM.
 
 ## [0.1.2] - 2026-11-26
 
