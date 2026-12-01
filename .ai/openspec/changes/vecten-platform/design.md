@@ -95,15 +95,24 @@ gateway joins. The gateway:
 
 - builds each session's tool list from the tool servers' declared tools and the project's
   group binding, as it does for in-process tools today;
-- forwards a permitted call with a **caller assertion**: a JWT signed with a dedicated
-  gateway key (never the OAuth signing key), audience-bound to that tool server, with the
-  principal, groups, invocation id, and a lifetime of seconds. Tool servers verify it against
-  a key set published on the internal network;
-- exposes a **query API** on the internal network. A tool runs warehouse SQL by calling it
-  with the caller assertion. The gateway runs the query as the person through the existing
-  warehouse identity path and attaches the SQL, hash and row count to the invocation by its
-  id. This replaces the `contextvars` association in `docs/extensions.md`, which breaks with
-  custom thread pools, with evidence that cannot be lost;
+- forwards a permitted call with two credentials, each for one audience:
+  - a **caller assertion**, which tells the tool who is calling. It is a JWT signed with a
+    dedicated gateway key (never the OAuth signing key), with the tool server as its audience,
+    the principal, groups, invocation id, and a lifetime of seconds. Tool servers verify it
+    against a key set published on the internal network. The query API refuses it;
+  - a **query grant**, which lets the tool query as that caller. It is an opaque random handle
+    that the gateway records against the invocation id, the principal and the tool server's
+    workload identity. It is valid only while that invocation is in flight and is revoked
+    when the call returns, fails or times out;
+- exposes a **query API** on the internal network. A request must carry a query grant and the
+  calling workload's own credential: a key generated per workload at `up` and `ship`, delivered
+  only to that workload's container, and stored by the gateway as a hash. The gateway accepts
+  the request only if the grant is live and was issued to that workload, so a grant that leaks
+  to another workload or outlives its call is refused. The gateway then runs the query as the
+  person through the existing warehouse identity path, and attaches the SQL, hash and row count
+  to the invocation the grant names. This replaces the `contextvars` association in
+  `docs/extensions.md`, which breaks with custom thread pools, with evidence that cannot be
+  lost;
 - writes one audit row per call, as `mcp/audit` requires, including calls a tool server
   refuses or fails.
 
@@ -194,7 +203,17 @@ discovered on the client's next `vecten up`.
   repository shows this diff in its pull request, so the client reviews what the newer
   template may do, not only its code.
 - For one deprecation window, an extension may be listed with `trust = "in-process"`, which
-  loads its entry points as today. The MCP server logs at startup every extension running in
+  loads its entry points as today.
+- **Upgrading an existing project.** Its `vecten.toml` has no `trust` setting, and the release
+  that removes a hook group from the default path does not assume one. `vecten update` to that
+  release makes the locks stale, as every release does, and the `vecten lock` it asks for is
+  the migration step. For each listed extension that declares an entry point group the release
+  no longer loads by default, `vecten lock` writes `trust = "in-process"` beside it in
+  `vecten.toml` and names it in its report. `vecten up`, `ship` and `ship --check` refuse an
+  extension that declares such a group without the setting, naming the extension, the group
+  and `vecten lock`; a refused ship keeps the previous release serving. The setting is written
+  rather than defaulted so that third-party code stays in the MCP process only by a line a
+  reviewer sees in the diff. The MCP server logs at startup every extension running in
   its process, and `ship --check` reports them. After the window, in-process loading in the
   MCP server is removed. The fixture in `scripts/check_extension_wheels.py` covers both modes
   during the window.
@@ -231,9 +250,16 @@ existing projects.
    records it and prints capability changes. No behaviour change.
 1. **Security hooks out of the process.** Audit exporter by cursor, provisioner workload, OIDC
    with an identity broker for SAML. The Enterprise extensions move here. In-process hooks
-   remain only under `trust = "in-process"`.
-2. **Tool gateway.** Caller assertion, query API, tool servers. In-process tools remain under
-   `trust = "in-process"`.
+   remain only under `trust = "in-process"`, which `vecten lock` writes on upgrade (Decision
+   8). Acceptance: a project created on the previous release with an extension declaring
+   `vecten.mcp.sign_in` is updated; `ship` without `vecten lock` is refused and the previous
+   release keeps serving; after `vecten lock` writes the setting, `ship` succeeds and the
+   sign-in hook still runs at the next sign-in.
+2. **Tool gateway.** Caller assertion, query grant, query API, tool servers. In-process tools
+   remain under `trust = "in-process"`. Acceptance: a query from the intended tool during its
+   invocation runs as the caller and its SQL, hash and row count are on that invocation's
+   audit row; the same grant is refused from another workload, after the call returns, and
+   without the workload's key; a caller assertion presented to the query API is refused.
 3. **Workload images for services and apps.** Their own locks; the host image locks shrink.
 4. **Per-extension environments for connector sync code** in Airflow and the CLI.
 5. **End of the window.** In-process loading removed from the MCP server; "Extensions are
