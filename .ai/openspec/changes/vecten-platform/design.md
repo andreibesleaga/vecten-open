@@ -26,6 +26,13 @@ What the code does today, which every decision starts from:
 - **Warehouse identity.** Every query runs as the person's own warehouse user, via a
   session-scoped impersonator membership on Postgres or a server-issued token on Snowflake
   (`mcp/warehouse-identity`). The MCP server holds the provisioning credential permanently.
+- **Paid-tier templates.** Vecten keeps generic templates of its paid-tier extensions in a
+  private repository. Staff copy one into a client's project with `vecten extension new
+  --template`, and the copy is an in-repo extension the client owns (`project-extensions`).
+  The templates are a bot, a portal and Streamlit dashboards, so they need services, routes,
+  apps and MCP tools. The template example today exports an in-process `vecten.mcp.tools`
+  handler, and the template CI tests each template against a hand-kept list of Vecten Open
+  versions.
 - **Hosts.** The `minimal` profile puts both components on one VM. The VM agent runs on the
   host's Python 3.9 with the standard library only.
 
@@ -42,6 +49,8 @@ What the code does today, which every decision starts from:
   query it makes is in the audit.
 - The open product stays complete and the Enterprise extensions still install through the
   public extension kinds (`shared/edition-boundary`).
+- A client's copy of a paid-tier template keeps working across Vecten Open updates within its
+  declared `api` range.
 - The laptop loop stays fast: an edit to an in-repo extension is live without a rebuild for
   Python code.
 
@@ -166,6 +175,13 @@ the range it supports: the current major and the one before it. An extension out
 is refused at `extension add` and `vecten lock`, naming both versions, instead of having
 unknown keys reported and ignored.
 
+The `api` version is the contract that client-owned copies of templates rely on. A template
+declares the `api` major it targets in its manifest, replacing `requires_vecten` in
+`vecten-template.toml`. The template CI derives its matrix from the releases that support
+that major. A Vecten Open update inside the supported range cannot break a client's copy,
+and leaving the range is announced one release ahead by the deprecation warning, not
+discovered on the client's next `vecten up`.
+
 ### 8. Records and the deprecation window
 
 - `vecten.toml` stays the desired state: which extensions, their trust mode, settings,
@@ -174,7 +190,9 @@ unknown keys reported and ignored.
   (now holding only Vecten, framework plugins' declared needs and project requirements), and
   `extensions.lock.json` with each extension's manifest. It prints the capability change
   against the committed record: new tools and their groups, routes and their access, secrets,
-  network needs, resource limits.
+  network needs, resource limits. A template upgrade that staff carry into a client's
+  repository shows this diff in its pull request, so the client reviews what the newer
+  template may do, not only its code.
 - For one deprecation window, an extension may be listed with `trust = "in-process"`, which
   loads its entry points as today. The MCP server logs at startup every extension running in
   its process, and `ship --check` reports them. After the window, in-process loading in the
@@ -196,6 +214,10 @@ unknown keys reported and ignored.
   kit.
 - **Enterprise extensions must be rebuilt** as a broker, a provisioner and an exporter. This is
   the largest migration cost and sits on the critical path of stage 1.
+- **Existing client copies of templates migrate by hand.** Nothing pulls from the template
+  repository, so each client copy made before the change needs its own migration pull
+  request. Mitigation: the window keeps them working under `trust = "in-process"`, and each
+  template ships a migration note with its first `api`-versioned tag.
 - **Laptop loop.** Workload images must not slow editing. Mitigation: bind mounts and
   `docker compose watch` for in-repo workloads under `vecten up`, editable per-extension venvs
   for called code.
@@ -218,6 +240,13 @@ existing projects.
    pip dependencies everywhere" removed from `shared/extension-points`.
 
 ## Open Questions
+
+- Should stage 3 (own images for services and apps) come before stage 2 (tool gateway)? The
+  paid-tier templates are mostly services and apps, so stage 3 removes the Airflow coupling
+  from every new client copy soonest. Stage 2 removes customised tool code from the MCP
+  process.
+- How many client copies of templates exist when stage 1 starts? Their number sizes the
+  hand-carried migration work.
 
 - Which smallest VM type must the `minimal` profile support, and what is its memory budget for
   workloads?

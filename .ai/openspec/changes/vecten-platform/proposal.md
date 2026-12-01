@@ -46,6 +46,17 @@ needing it, and three of those costs are structural rather than incidental:
 3. **MCP tools are a private plugin system next to a protocol built for the job.** A tool
    must be a Python callable in Vecten's process, in Vecten's environment, released with
    Vecten. MCP itself is the standard way to expose tools across a process boundary.
+4. **Client-owned copies depend on an unversioned contract.** The paid-tier templates (a Teams
+   or Slack bot, a web portal, Streamlit dashboards) are copied once into each client's project
+   and owned there from then on (`project-extensions`, Decision 6). `requires_vecten` is checked
+   only when a template is copied. After that, every Vecten Open update can break every
+   client's copy, and the only fix is a hand-made pull request in each client's repository.
+
+**The paid tier makes these costs concrete.** Its templates are almost entirely workloads:
+long-running services, HTTP routes, analytics apps and MCP tools. Each client copy therefore
+carries problem 1 (the bot resolves against Airflow), problem 2 (customised tool code inside
+the client's MCP server) and problem 4, multiplied by the number of clients. None of it can be
+fixed upstream, because nothing pulls from the template repository again.
 
 The parts of the current design that work should stay: the project's explicit allowlist in
 `vecten.toml`, recorded declarations in `extensions.lock.json` so `ship` needs no extension
@@ -81,6 +92,12 @@ workloads, and keeps in-process code only where a framework requires it.
 - **Declarations are static data built into the package**, typed and versioned in a small
   extension SDK, so `vecten lock`, CI and review see an extension's full capability set, and
   the capability change in an upgrade, without running its code.
+- **Templates follow the kinds.** `vecten extension new` offers a template per workload kind
+  (tool server, service, app) and per content bundle. The paid-tier templates are rebuilt on
+  them, declare the SDK `api` version they target, and are tested in their own CI against
+  every Vecten Open release that supports that version. A client's copy then keeps working
+  across Vecten Open updates within the supported range, and a template upgrade carried into
+  a client's repository shows its capability change in the pull request.
 - **The in-process model stays for one deprecation window** as `trust = "in-process"`, allowed
   per extension in `vecten.toml`, so existing extensions keep working while they move.
 
@@ -119,6 +136,10 @@ Nothing changes for a project without extensions.
   components, needs a measured memory budget before stage 3 (see design, Risks).
 - **Extension authors:** a manifest and an SDK in place of bare entry points. Tools become MCP
   servers, which also makes them usable outside Vecten.
+- **Paid-tier templates:** rebuilt per workload kind, with a CI matrix driven by the SDK
+  `api` range instead of a hand-kept list of Vecten Open versions. Client copies made before
+  the change keep working under `trust = "in-process"` during the window, and need one
+  hand-carried migration pull request each.
 - **Code:** `vecten_shared.extensions`, `vecten.extensions`, `vecten_mcp.extensions` and
   `runtime_setup`, `vecten_platform.extensions`, `stack/images.py`, `stack/compose.py`, the
   bundle and the VM agent (Python 3.9, standard library only).
