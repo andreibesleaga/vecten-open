@@ -29,7 +29,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   whole output read from Blob Storage; a lease holds each host for one ship or dump at a time,
   through its health check and any rollback. `destroy` on Azure takes
   its final snapshot as a `pg_dump` of every database into the backups account, which outlives
-  the environment, through a write-only link per dump; restore with `pg_restore`.
+  the environment, through a write-only link per dump, with each server's roles beside them;
+  restore the roles with `psql`, then the databases with `pg_restore`.
 
 ## [0.1.2] - 2026-11-26
 
