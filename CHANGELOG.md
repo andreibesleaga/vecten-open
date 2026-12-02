@@ -53,6 +53,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Fixed
 
+- `deploy`, `ship`, `promote` and `github push` exit 3 instead of 5 when a workflow watch
+  ends without a confirmed outcome. The error identifies the run and how to resume watching.
 - `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
   cloud's module deploys for it, rather than at that component's standard VM.
 - A sign-in the MCP gate began, finished after the server restarted without the gate, answers
