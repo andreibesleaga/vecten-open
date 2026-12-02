@@ -204,6 +204,35 @@ def test_repository_ci_uses_the_table_actions_and_runner():
     assert set(runners) == {VERSIONS.github_runner}
 
 
+def test_scorecard_workflow_can_publish_and_upload_findings():
+    workflow = yaml.safe_load((REPO / ".github/workflows/scorecard.yml").read_text())
+    assert set(workflow[True]) == {
+        "push",
+        "schedule",
+        "branch_protection_rule",
+        "workflow_dispatch",
+    }
+    assert workflow["permissions"] == {}
+    job = workflow["jobs"]["scorecard"]
+    assert job["runs-on"] == VERSIONS.github_runner
+    assert job["permissions"] == {
+        "contents": "read",
+        "id-token": "write",
+        "security-events": "write",
+    }
+    for scope in (workflow, job):
+        assert {"env", "defaults", "container", "services"}.isdisjoint(scope)
+    checkout, analyze, upload = job["steps"]
+    assert all("uses" in step and "run" not in step and "env" not in step for step in job["steps"])
+    assert checkout["uses"] == VERSIONS.github_actions["checkout"].split()[0]
+    assert checkout["with"]["persist-credentials"] is False
+    assert re.fullmatch(r"ossf/scorecard-action@[0-9a-f]{40}", analyze["uses"])
+    assert analyze["with"]["publish_results"] is True
+    assert analyze["with"]["results_format"] == "sarif"
+    assert re.fullmatch(r"github/codeql-action/upload-sarif@[0-9a-f]{40}", upload["uses"])
+    assert upload["with"]["sarif_file"] == analyze["with"]["results_file"]
+
+
 def _locked_version(package: str) -> str:
     lock = tomllib.loads((REPO / "uv.lock").read_text(encoding="utf-8"))
     (version,) = {p["version"] for p in lock["package"] if p["name"] == package}
