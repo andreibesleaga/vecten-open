@@ -57,6 +57,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   ends without a confirmed outcome. The error identifies the run and how to resume watching.
 - `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
   cloud's module deploys for it, rather than at that component's standard VM.
+- Snowflake group binding allows five minutes for the grant check. Confirming a pending role
+  checks it once.
 - A sign-in the MCP gate began, finished after the server restarted without the gate, answers
   the usual "start again from your client" page instead of a server error.
 - Extension installation preserves numeric-looking and date-like string identifiers. Quoting

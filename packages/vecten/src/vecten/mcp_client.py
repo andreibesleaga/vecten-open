@@ -119,14 +119,15 @@ def http_client(root=None, env=None, transport=None):
     return httpx.Client(timeout=30, verify=verify, follow_redirects=False, transport=transport)
 
 
-def safe_request(client, method, url, **kwargs):
+def safe_request(client, method, url, *, timeout_hint=None, **kwargs):
     try:
         response = client.request(method, url, **kwargs)
         data = response.json()
     except (httpx.HTTPError, ValueError) as exc:
-        raise Failure(
-            ExitCode.TOOL_FAILED, "MCP request failed; verify the endpoint, TLS and network"
-        ) from exc
+        message = "MCP request failed; verify the endpoint, TLS and network"
+        if timeout_hint and isinstance(exc, httpx.ReadTimeout):
+            message = timeout_hint
+        raise Failure(ExitCode.TOOL_FAILED, message) from exc
     if not isinstance(data, dict):
         raise Failure(ExitCode.TOOL_FAILED, "MCP returned an invalid response")
     return response, data
@@ -200,14 +201,16 @@ def device_complete(issuer, http, cache, *, sleep=time.sleep):
     raise Failure(ExitCode.REFUSED, "device authorization expired; run vecten login again")
 
 
-def request_admin(issuer, operation, data=None, *, params=None, cache=None, http=None):
+def request_admin(issuer, operation, data=None, *, params=None, cache=None, http=None, env=None):
     cache = cache or TokenCache()
     cached = cache.load(issuer)
     if not cached or not cached.get("access_token"):
         raise Failure(ExitCode.PREREQUISITE, "run vecten login before administering the MCP")
     if http is None:
         with http_client() as client:
-            return request_admin(issuer, operation, data, params=params, cache=cache, http=client)
+            return request_admin(
+                issuer, operation, data, params=params, cache=cache, http=client, env=env
+            )
     with cache.locked():
         # Another command may have rotated the token while this process waited for the lock.
         cached = cache.load(issuer)
@@ -244,13 +247,37 @@ def request_admin(issuer, operation, data=None, *, params=None, cache=None, http
                 "expires_at": time.time() + tokens["expires_in"],
             }
             cache.save(issuer, cached)
+    binding_timeout = {}
+    if operation in {"groups/bind", "groups/confirm-role", "groups/confirm"}:
+        listing = (
+            f"vecten group list --env {env}"
+            if env
+            else "vecten group list for the target environment"
+        )
+        binding_timeout = {
+            "timeout": httpx.Timeout(30, read=300),
+            "timeout_hint": "Binding request timed out. The server may still be working. "
+            f"Check {listing}.",
+        }
     response, result = safe_request(
         http,
         "GET" if data is None else "POST",
         issuer + "/api/admin/" + operation,
         headers={"Authorization": "Bearer " + cached["access_token"]},
         **({"json": data} if data is not None else {"params": params or {}}),
+        **binding_timeout,
     )
+    if (
+        operation == "groups/confirm-role"
+        and data is not None
+        and response.status_code == 404
+        and result.get("error") == "unknown mutation"
+    ):
+        # Older servers compare the requested role on bind and confirm the stored role separately.
+        request_admin(issuer, "groups/bind", data, cache=cache, http=http, env=env)
+        return request_admin(
+            issuer, "groups/confirm", {"group": data["group"]}, cache=cache, http=http, env=env
+        )
     if response.status_code == 401:
         cache.discard(issuer, cached["access_token"])
         raise Failure(ExitCode.PREREQUISITE, "session is no longer valid; run vecten login")
@@ -279,7 +306,7 @@ class AdminClient:
         if not (TokenCache().load(self.issuer) or {}).get("access_token"):
             raise Failure(ExitCode.PREREQUISITE, "run vecten login before administering the MCP")
         with http_client(self.root, self.env) as http:
-            return request_admin(self.issuer, operation, data, http=http)
+            return request_admin(self.issuer, operation, data, http=http, env=self.env)
 
     def read(self, operation, params):
         """A read operation whose arguments travel in the query string."""
