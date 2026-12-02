@@ -579,7 +579,14 @@ def test_install_with_required_settings_is_atomic(invoke, project, fakes, monkey
     files = ["vecten.toml", "requirements.txt", locking.RECORD_FILE, *locking.LOCK_FILES.values()]
     before = {name: (project / name).read_bytes() for name in files}
     schema = {
-        "properties": {"cap": {"type": "integer"}, "label": {"type": "string"}},
+        "properties": {
+            "cap": {"type": "integer"},
+            "label": {"type": "string"},
+            "flag": {"type": "boolean"},
+            "ratio": {"type": "number"},
+            "items": {"type": "array"},
+            "mapping": {"type": "object"},
+        },
         "required": ["cap"],
     }
     monkeypatch.setattr(
@@ -593,17 +600,64 @@ def test_install_with_required_settings_is_atomic(invoke, project, fakes, monkey
         assert result.exit_code == ExitCode.CONFIG, result.output
         assert "settings.acme-portal.cap" in result.output
         assert {name: (project / name).read_bytes() for name in files} == before
+    live_install = extensions.install_lock
+
+    def install(lock, root, editable, *, target=None):
+        if target is None:
+            return live_install(lock, root, editable)
+        info = target / "acme_portal-0.1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text("Metadata-Version: 2.1\nName: acme-portal\nVersion: 0.1.0\n")
+        (info / "entry_points.txt").write_text("[vecten.manifest]\nconfig = acme_portal:manifest\n")
+        (target / "acme_portal.py").write_text(f"manifest = {{'settings': {schema!r}}}")
+
+    monkeypatch.setattr(extensions, "install_lock", install)
+    before_installs = fakes.installed.copy()
     invalid = invoke(*args, "--set", "cap=2026-01-01")
+    assert fakes.installed == before_installs
+    assert "use a string" in invalid.output
     assert invalid.exit_code == ExitCode.CONFIG
     assert "settings.acme-portal" in invalid.output and "pydantic.dev" not in invalid.output
     assert {name: (project / name).read_bytes() for name in files} == before
-    result = invoke(*args, "--set", "cap = 12", "--set", 'label = "1.0"')
+    result = invoke(*args, "--set", "cap = 12", "--set", "label = 12345")
     assert result.exit_code == 0, result.output
     config = load_config(project)
     assert config.extensions == ["acme-portal"]
-    assert config.settings["acme-portal"] == {"cap": 12, "label": "1.0"}
+    assert config.settings["acme-portal"] == {"cap": 12, "label": "12345"}
     assert fakes.installed[-1][1] == ("extensions/acme-portal",)
     assert locking.lock_problems(project, config) == []
+    unknown = invoke(*args, "--set", "unknown=0")
+    assert unknown.exit_code == ExitCode.CONFIG
+    assert "unknown setting" in unknown.output
+    typed = invoke(
+        *args,
+        "--set",
+        "flag=true",
+        "--set",
+        "ratio=1.5",
+        "--set",
+        "items=[1, 2]",
+        "--set",
+        "mapping={a=1}",
+    )
+    assert typed.exit_code == 0, typed.output
+    assert load_config(project).settings["acme-portal"] == {
+        "cap": 12,
+        "label": "12345",
+        "flag": True,
+        "ratio": 1.5,
+        "items": [1, 2],
+        "mapping": {"a": 1},
+    }
+    for raw, expected in (
+        ("2024-01-01", "2024-01-01"),
+        ("  true ", "true"),
+        ("  free text  ", "free text"),
+        (' "  spaced  " ', "  spaced  "),
+    ):
+        result = invoke(*args, "--set", f"label={raw}")
+        assert result.exit_code == 0, result.output
+        assert load_config(project).settings["acme-portal"]["label"] == expected
     result = invoke(*args, "--set", "label=one=two")
     assert (
         result.exit_code == 0 and load_config(project).settings["acme-portal"]["label"] == "one=two"
