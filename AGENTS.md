@@ -6,7 +6,10 @@ contracts). Python 3.14 and uv.
 
 ## Commands
 
-- Setup: `uv sync --locked --all-packages`
+`make help` lists wrappers for the commands below; `make preflight` runs CI's lint and unit
+jobs before a push.
+
+- Setup: `make setup` (packages, the pre-commit hook, a tool check), or `uv sync --locked --all-packages`
 - Lint: `uv run ruff check .` and `uv run ruff format --check .`
 - Types: `uv run ty check` must report nothing. A `ty: ignore[rule]` is only for a library's
   wrong annotations or a test's deliberate invalid input, with a comment saying which.

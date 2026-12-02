@@ -42,6 +42,13 @@ are out of sync.
 
 ## Tests
 
+`make setup` installs the packages, enables the pre-commit hook and reports which tools each
+test tier below still needs; `make setup BROWSERS=1` also installs Playwright's browsers.
+
+`make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, ty, the comment
+lint on what your branch adds, the wheel and versions checks, and the unit suite. `make help`
+lists the other targets, one per command below.
+
 Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with
 `uv run ty check`, which CI runs and which must report nothing. Fix the type rather than
 silencing the checker. A `# ty: ignore[<rule>]` is for two cases only, each with a comment
@@ -67,7 +74,7 @@ module's `tests/`; real deploys happen on the maintainers' sandboxes before a re
 Write comments that explain the constraint that makes the code correct. Keep change history
 in Git. The dev group includes
 the windbag comment linter. Run `uv run windbag check --staged` before committing. CI uses the same staged check for the comments introduced by the entire
-pull request. To audit existing comments too, run `uv run windbag check --all`. Both checks use
+pull request; `make comments` runs that check locally on your committed branch. To audit existing comments too, run `uv run windbag check --all`. Both checks use
 windbag's default rules.
 
 To enable the supplied pre-commit hook in a fresh clone, run

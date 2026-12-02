@@ -20,6 +20,9 @@ ROOT_FILES = {
     "SECURITY.md",
     "PRIVACY.md",
     "CHANGELOG.md",
+    "Makefile",
+    ".githooks/pre-commit",
+    ".terraform-version",
     "pyproject.toml",
     "uv.lock",
     ".python-version",
@@ -28,6 +31,9 @@ ROOT_FILES = {
     "conftest.py",
     "scripts/prepare_release.py",
     "scripts/check_extension_wheels.py",
+    "scripts/check_tools.py",
+    "scripts/comment_lint.py",
+    "scripts/preflight.py",
 }
 PUBLIC_DIRS = {"packages", "terraform", "images", "plugins", ".claude-plugin", ".github"}
 # Listed one by one, so a doc added under docs/ stays internal until it is named here.
@@ -71,7 +77,11 @@ PUBLIC_AGENTS = (
     "\n"
     "## Commands\n"
     "\n"
-    "- Setup: `uv sync --locked --all-packages`\n"
+    "`make help` lists wrappers for the commands below; `make preflight` runs CI's lint and unit\n"
+    "jobs before a push.\n"
+    "\n"
+    "- Setup: `make setup` (packages, the pre-commit hook, a tool check), or\n"
+    "  `uv sync --locked --all-packages`\n"
     "- Lint: `uv run ruff check .` and `uv run ruff format --check .`\n"
     "- Types: `uv run ty check` must report nothing. A `ty: ignore[rule]` is only for a library's\n"
     "  wrong annotations or a test's deliberate invalid input, with a comment saying which.\n"
