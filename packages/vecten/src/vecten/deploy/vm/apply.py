@@ -251,7 +251,7 @@ class AgentError(Exception):
 
     def __init__(self, message: str, log: Sequence[str] = ()):
         super().__init__(message)
-        self.log = tuple(log)
+        self.log = (log,) if isinstance(log, str) else tuple(log)
 
 
 class PrivilegeError(AgentError):
@@ -882,6 +882,8 @@ class AzureBackend(Backend):
         )
         try:
             doc = json.loads(raw) if status == 200 else None
+            if not isinstance(doc, dict):
+                raise TypeError("no JSON object")
             token, expires = doc["access_token"], float(doc["expires_on"])
         except (ValueError, TypeError, KeyError, UnicodeDecodeError):
             raise AgentError(
