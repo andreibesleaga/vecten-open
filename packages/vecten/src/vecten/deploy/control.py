@@ -37,14 +37,25 @@ from vecten.deploy.terraform import (
     terraform_state_list,
 )
 from vecten_shared.output import ExitCode, Failure
+from vecten_shared.provider import Provider
 
 if TYPE_CHECKING:
     from vecten_shared.config import VectenConfig
     from vecten_shared.provider.environment import EnvironmentOutputs, PostgresOutput
 
-SUPPORTED_CLOUDS: tuple[str, ...] = ("aws", "scaleway")
+SUPPORTED_CLOUDS: tuple[str, ...] = ("aws", "scaleway", "azure")
+# The VM resource each cloud module declares in its host module, and its address there.
+HOST_TYPES = ("aws_instance", "scaleway_instance_server", "azurerm_linux_virtual_machine")
+HOST_ADDRESS = re.compile(
+    r'module\.environment\.module\.host\["(main|platform|mcp)"\]\.'
+    rf"(?:{'|'.join(HOST_TYPES)})\.this"
+)
 # The module whose import registers a cloud's control-plane class as that cloud's provider.
-_CLI_PROVIDER_MODULES = {"aws": "vecten.deploy.aws", "scaleway": "vecten.deploy.scaleway"}
+_CLI_PROVIDER_MODULES = {
+    "aws": "vecten.deploy.aws",
+    "scaleway": "vecten.deploy.scaleway",
+    "azure": "vecten.deploy.azure.control",
+}
 # Plan actions that change nothing in the cloud.
 NO_CHANGE = frozenset({"no-op", "read"})
 # The cloud root's variable that lifts deletion protection and lets the bucket be emptied.
@@ -69,16 +80,10 @@ def changed_addresses(
     )
 
 
-def refuse_guarded_changes(
-    plane: ControlPlane, runner: TerraformRunner, planned: PlannedRoot
-) -> None:
+def refuse_guarded_changes(plane: ControlPlane, planned: PlannedRoot) -> None:
     """Refuse a cloud-root plan that deletes or replaces a resource of `plane.guarded_resources`,
     before anything is applied."""
-    root = planned.root
-    changes = terraform_plan_changes(
-        runner, root.root_dir, planned.plan_file, env=root.env, secrets=root.secrets
-    )
-    refused = changed_addresses(changes, {"delete"}, plane.guarded_resources)
+    refused = changed_addresses(planned.changes, {"delete"}, plane.guarded_resources)
     if refused:
         raise Failure(
             ExitCode.REFUSED,
@@ -312,7 +317,11 @@ class ControlPlane(Protocol):
     def list_secrets(self) -> list[str]: ...
 
 
-def _named_factory() -> Callable[[Path, str], ControlPlane] | None:
+class CliProvider(ControlPlane, Provider, Protocol):
+    """A control plane that is also its cloud's provider, as `register_cli_provider` needs."""
+
+
+def _named_factory() -> Callable[[Path, str], CliProvider] | None:
     """The class `VECTEN_CONTROL_PLANE` names, or None when it is unset."""
     value = os.environ.get(CONTROL_PLANE_VAR)
     if not value:
@@ -342,6 +351,10 @@ def get_control_plane(cloud: str, project_root: Path, env: str) -> ControlPlane:
         from vecten.deploy.scaleway import ScalewayProvider
 
         return ScalewayProvider(project_root, env)
+    if cloud == "azure":
+        from vecten.deploy.azure.control import AzureControlPlane
+
+        return AzureControlPlane(project_root, env)
     raise Failure(
         ExitCode.CONFIG,
         f"unknown cloud {cloud!r}; one of: {', '.join(repr(c) for c in SUPPORTED_CLOUDS)}",
@@ -433,9 +446,7 @@ def environment_roots(
     ]
 
 
-def _host_volume_warnings(
-    plane: ControlPlane, env: str, terraform: TerraformRunner, planned: PlannedRoot
-) -> tuple[str, ...]:
+def _host_volume_warnings(plane: ControlPlane, env: str, planned: PlannedRoot) -> tuple[str, ...]:
     from vecten.deploy.bundle import compose_project
     from vecten_shared.extension_record import read_record
     from vecten_shared.services import bound_services
@@ -448,18 +459,10 @@ def _host_volume_warnings(
     ]
     if not services:
         return ()
-    root = planned.root
-    changes = terraform_plan_changes(
-        terraform, root.root_dir, planned.plan_file, env=root.env, secrets=root.secrets
-    )
-    addresses = changed_addresses(changes, {"delete"}, ("aws_instance", "scaleway_instance_server"))
+    addresses = changed_addresses(planned.changes, {"delete"}, HOST_TYPES)
     warnings = []
     for address in addresses:
-        match = re.fullmatch(
-            r'module\.environment\.module\.host\["(main|platform|mcp)"\]\.'
-            r"(?:aws_instance|scaleway_instance_server)\.this",
-            address,
-        )
+        match = HOST_ADDRESS.fullmatch(address)
         if not match:
             continue
         host = match[1]
@@ -505,12 +508,10 @@ def plan_environment(
         )
         for root in roots
     ]
-    return [
-        replace(plan, warnings=_host_volume_warnings(plane, env, terraform, plan))
-        if plan.root.name == plane.cloud
-        else plan
-        for plan in plans
-    ]
+    for plan in plans:
+        if plan.root.name == plane.cloud:
+            plan.warnings = _host_volume_warnings(plane, env, plan)
+    return plans
 
 
 def _layout_recovery(changes: list[dict], config: VectenConfig, env: str) -> str:
@@ -558,16 +559,13 @@ def apply_environment(
     for planned in plans:
         root = planned.root
         if root.name == plane.cloud and plane.guarded_resources:
-            refuse_guarded_changes(plane, terraform, planned)
+            refuse_guarded_changes(plane, planned)
         if root.name == "snowflake":
-            changes = terraform_plan_changes(
-                terraform, root.root_dir, planned.plan_file, env=root.env, secrets=root.secrets
-            )
             # Projects can add their own resources and modules to this root. Only the
             # generated module's addresses carry Vecten's fixed or environment-specific names.
             layout_changes = [
                 resource
-                for resource in changes
+                for resource in planned.changes
                 if resource["address"].partition("[")[0]
                 in {
                     "module.snowflake.snowflake_database.this",
@@ -661,33 +659,42 @@ def provision_environment(plane: ControlPlane, env: str, terraform: TerraformRun
 
 
 def held_state_lock(plane: ControlPlane, env: str, roots: Sequence[TerraformRoot]) -> None:
-    """Refuse while another run holds a root's state lock, read from its `<key>.tflock`.
+    """Refuse while another run holds a root's state lock: through the plane's
+    `state_lock` where it has one, else from the root's `<key>.tflock` object.
 
     `destroy` snapshots before Terraform waits on the lock, so a second destroy would take a
-    full snapshot per instance before failing on it. A body that is not Terraform's lock
-    record still means the lock object exists.
+    full snapshot per instance before failing on it. A `.tflock` body that is not
+    Terraform's lock record still means the lock object exists.
     """
     for root in roots:
-        key = f"{root.key}.tflock"
-        body = plane.read_state_object(key)
-        if body is None:
-            continue
-        try:
-            record = json.loads(body)
-        except ValueError:
-            record = None
-        if not isinstance(record, dict):
-            record = {}
+        reader = getattr(plane, "state_lock", None)
+        if reader is not None:
+            found = reader(root)
+            if found is None:
+                continue
+            record, lock, remedy = found
+        else:
+            key = f"{root.key}.tflock"
+            body = plane.read_state_object(key)
+            if body is None:
+                continue
+            try:
+                record = json.loads(body)
+            except ValueError:
+                record = None
+            if not isinstance(record, dict):
+                record = {}
+            lock = f"s3://{plane.backend_config(env, root)['bucket']}/{key}"
+            remedy = f"delete {lock}"
         who, operation, created = (
             str(record.get(field) or "unknown") for field in ("Who", "Operation", "Created")
         )
-        lock = f"s3://{plane.backend_config(env, root)['bucket']}/{key}"
         raise Failure(
             ExitCode.REFUSED,
             f"another run holds the state lock of the {root.name} root since {created} "
             f"({who}, {operation}); nothing was snapshotted or destroyed. Wait for that run "
             f"to finish and run destroy again; if no run is active, the lock is stale: "
-            f"delete {lock}",
+            f"{remedy}",
             details={"lock": lock, "who": who, "operation": operation, "created": created},
         )
 

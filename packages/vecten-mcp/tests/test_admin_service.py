@@ -13,11 +13,13 @@ from vecten_mcp.admin_service import (
     AdminService,
     OperationRefused,
 )
+from vecten_mcp.identity import Identity
 from vecten_mcp.state import access_events
 
 spec = importlib.util.spec_from_file_location(
     "admin_service_builtin_fixture", Path(__file__).with_name("test_builtin_tools.py")
 )
+assert spec is not None and spec.loader is not None
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 builtins = fixture.builtins
@@ -277,3 +279,109 @@ def test_agents_cannot_confirm_a_fix(builtins):
             caller, "gaps/confirm", {"id": "g1"}, surface="mcp", write=True
         )
     assert "confirmation" not in builtins.runtime.state.get("gaps", "g1")
+
+
+@pytest.mark.parametrize("change", [{"admin": False}, {"enabled": False}])
+def test_a_caller_demoted_or_disabled_after_authentication_is_refused(builtins, change):
+    caller = admin_caller(builtins)
+    state = builtins.runtime.state
+    other = state.create_principal(
+        Identity("password", "second@example.com", "second@example.com", "Second"),
+        "second_admin",
+        admin=True,
+        provisioned=True,
+    )
+    assert other["admin"] and other["enabled"]
+    state.update_principal(caller.principal["id"], **change)
+    with pytest.raises(AdminRefused):
+        builtins.runtime.admin_service.call(caller, "users", {}, surface="api", write=False)
+    assert events(builtins)[-1] == ("users", "", "denied")
+
+
+@pytest.mark.parametrize("pause", ["before storing", "after storing"])
+def test_concurrent_setting_writes_leave_the_pool_on_the_stored_value(builtins, monkeypatch, pause):
+    import threading
+    from types import SimpleNamespace
+
+    caller = admin_caller(builtins)
+    runtime, state = builtins.runtime, builtins.runtime.state
+    pools = SimpleNamespace(idle_timeout=900, close=lambda: None)
+    monkeypatch.setattr(runtime, "pools", pools, raising=False)
+    first_paused, release_first = threading.Event(), threading.Event()
+    put, stored = state.put, {}
+
+    def held_put(kind, key, value, *args, **kwargs):
+        if kind != "settings":
+            return put(kind, key, value, *args, **kwargs)
+        # The first writer stops on either side of storing while the second one runs. A dict
+        # stands in for the store, whose SQLite test database would serialize the writers.
+        first = value == {"value": 60}
+        if first and pause == "before storing":
+            first_paused.set()
+            release_first.wait(5)
+        stored[key] = value
+        if first and pause == "after storing":
+            first_paused.set()
+            release_first.wait(5)
+
+    monkeypatch.setattr(state, "put", held_put)
+
+    def write(value):
+        runtime.admin_service.call(
+            caller,
+            "settings/set",
+            {"key": "session_idle_seconds", "value": value},
+            surface="api",
+            write=True,
+        )
+
+    first = threading.Thread(target=write, args=(60,))
+    second = threading.Thread(target=write, args=(120,))
+    first.start()
+    assert first_paused.wait(5)
+    second.start()
+    second.join(0.5)
+    release_first.set()
+    first.join(5)
+    second.join(5)
+    assert pools.idle_timeout == stored["session_idle_seconds"]["value"]
+
+
+def test_a_session_revoked_while_its_request_waits_is_refused(builtins, monkeypatch):
+    import warnings
+
+    from starlette.applications import Starlette
+
+    from vecten_mcp import admin_routes as routes
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message="The anyio.abc.BlockingPortal alias", category=DeprecationWarning
+        )
+        from starlette.testclient import TestClient
+
+    caller = admin_caller(builtins)
+    oauth = builtins.runtime.oauth
+    called = []
+    service_call = builtins.runtime.admin_service.call
+    monkeypatch.setattr(
+        builtins.runtime.admin_service,
+        "call",
+        lambda *args, **kwargs: called.append(args[1]) or service_call(*args, **kwargs),
+    )
+    queued = routes.run_in_threadpool
+
+    async def revoked_while_queued(func, *args):
+        oauth.revoke(caller.session_id)
+        return await queued(func, *args)
+
+    monkeypatch.setattr(routes, "run_in_threadpool", revoked_while_queued)
+    app = Starlette(routes=routes.admin_routes(builtins.runtime))
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/admin/users", headers={"Authorization": f"Bearer {builtins.token}"}
+        )
+    assert response.status_code == 401
+    assert called == []
+    current = builtins.runtime.state.principal(caller.principal["id"])
+    assert current["admin"] and current["enabled"]

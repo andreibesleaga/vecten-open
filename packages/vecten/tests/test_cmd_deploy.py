@@ -787,6 +787,40 @@ def test_a_snowflake_deploy_records_the_layout_it_was_first_deployed_with(
     assert facts.deployed_commit == COMMIT
 
 
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [("waiting", None), ("in_progress", None), ("", (1, "")), ("", (0, "invalid JSON"))],
+)
+def test_interrupted_deploy_resumes_the_existing_apply(
+    invoke, laptop, snowflake, status, error, monkeypatch
+):
+    monkeypatch.setattr(gh_mod, "get_git", lambda: FakeGit())
+    laptop.view_status, laptop.view_error = status, error
+    laptop.view_conclusion = ""
+    result = invoke("deploy", "--env", "prod", "--json")
+    assert result.exit_code == 3, result.output
+    message = doc(result)
+    assert message["resume"] == "gh run watch 42 --repo acme/data --exit-status"
+    assert message["url"] == "https://github.com/acme/data/actions/runs/42"
+    assert "vecten deploy --env prod" in message["after_success"]
+    assert "dispatches a new apply" in message["after_success"]
+    if status == "waiting":
+        assert "approval" in message["error"]
+    assert len(laptop.named("workflow", "run")) == 1
+    assert load_config(snowflake).environments["prod"].deployed_commit is None
+
+
+def test_a_successful_apply_after_watch_exits_nonzero_records_the_commit(
+    invoke, laptop, snowflake, monkeypatch
+):
+    monkeypatch.setattr(gh_mod, "get_git", lambda: FakeGit())
+    laptop.watch_code = 1
+    laptop.view_conclusion = "success"
+    result = invoke("deploy", "--env", "prod", "--json")
+    assert result.exit_code == 0, result.output
+    assert load_config(snowflake).environments["prod"].deployed_commit == COMMIT
+
+
 def test_a_failed_first_run_does_not_guess_whether_objects_were_created(
     invoke, laptop, snowflake, monkeypatch
 ):
@@ -1038,8 +1072,8 @@ def test_a_failed_run_exits_5_and_records_nothing(invoke, bootstrapped, monkeypa
 class NoHeadGh(FakeGh):
     """A green run whose view and listing name no head commit."""
 
-    def run(self, args, cwd):
-        result = super().run(args, cwd)
+    def run(self, args, cwd, input=None):
+        result = super().run(args, cwd, input)
         if args[:2] in (["run", "view"], ["run", "list"]):
             body = json.loads(result.stdout)
             for item in body if isinstance(body, list) else [body]:
@@ -1570,6 +1604,13 @@ def test_scaleway_shared_host_loss_covers_both_components(invoke, scw, monkeypat
     assert r.exit_code == 0, r.stdout
     assert "main host in prod" in r.stdout
     assert "svc-acme-bot-data" in r.stdout and "svc-acme-portal-data" in r.stdout
+
+
+def test_guard_and_volume_warning_share_one_plan_read(invoke, scw):
+    _bind_volumes(scw.root)
+    result = invoke("deploy", "--env", "prod", "--json")
+    assert result.exit_code == 0, result.stdout
+    assert sum(args[:2] == ["show", "-json"] for args, *_ in FakeTerraform.calls) == 1
 
 
 def test_volume_warning_reaches_operator_before_a_failing_apply(

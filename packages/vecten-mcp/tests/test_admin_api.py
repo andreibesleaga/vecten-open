@@ -225,6 +225,41 @@ def http_admin(service):
     return TestClient(Starlette(routes=admin_routes(runtime))), {"Authorization": "Bearer t"}
 
 
+def test_no_admin_operation_runs_on_the_event_loop(admin, monkeypatch):
+    import asyncio
+
+    from vecten_mcp.admin_service import AdminService
+
+    service, _ = admin
+    service.access.datasets = {"orders": "warehouse.marts.orders"}
+    on_loop = {}
+    dispatch = AdminService.dispatch
+
+    def recording(self, caller, operation, data):
+        try:
+            asyncio.get_running_loop()
+            on_loop[operation] = True
+        except RuntimeError:
+            on_loop[operation] = False
+        return dispatch(self, caller, operation, data)
+
+    monkeypatch.setattr(AdminService, "dispatch", recording)
+    client, headers = http_admin(service)
+    grant = {"group": "default", "kind": "dataset", "target": "orders"}
+    with client:
+        assert client.get("/api/admin/groups", headers=headers).status_code == 200
+        created = client.post("/api/admin/groups/create", headers=headers, json={"name": "finance"})
+        assert created.status_code == 200, created.text
+        assert client.post("/api/admin/grant", headers=headers, json=grant).status_code == 200
+        assert client.post("/api/admin/revoke", headers=headers, json=grant).status_code == 200
+    assert on_loop == {
+        "groups": False,
+        "groups/create": False,
+        "grant": False,
+        "revoke": False,
+    }
+
+
 def test_a_grant_the_warehouse_refuses_answers_with_its_reason(admin, caplog):
     import logging
 
@@ -340,10 +375,18 @@ def test_a_group_role_is_named_and_an_existing_role_bound_over_the_admin_api(adm
 
     with client:
         created = call("groups/create", {"name": "finance", "role": "fin_readers"})
+        missing = call("groups/confirm-role", {"group": "finance", "role": "finance_analyst"})
+        assert missing.status_code == 400
+        assert "vecten group bind finance finance_analyst" in missing.json()["error"]
         bound = call("groups/bind", {"group": "finance", "role": "finance_analyst"})
         early = call("groups/confirm", {"group": "finance"})
         held.add(("fin_readers", "finance_analyst"))
-        confirmed = call("groups/confirm", {"group": "finance"})
+        wrong = call("groups/confirm-role", {"group": "finance", "role": "other"})
+        assert wrong.status_code == 400
+        groups = client.get("/api/admin/groups", headers=headers).json()["data"]
+        finance = next(group for group in groups if group["name"] == "finance")
+        assert (finance["bound_role"], finance["binding"]) == ("finance_analyst", "pending")
+        confirmed = call("groups/confirm-role", {"group": "finance", "role": "finance_analyst"})
         listed = client.get("/api/admin/groups", headers=headers)
         unbound = call("groups/unbind", {"group": "finance"})
         operations = client.get("/api/admin/operations", headers=headers).json()["data"]

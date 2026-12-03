@@ -18,6 +18,7 @@ from vecten_shared.versions import VERSIONS
 spec = importlib.util.spec_from_file_location(
     "nginx_gate_docker_services", Path(__file__).with_name("test_stack_nginx_services_docker.py")
 )
+assert spec is not None and spec.loader is not None
 services = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(services)
 util = services.util
@@ -129,7 +130,7 @@ def gate_behind_nginx(tmp_path, *, cross_vm: bool, trusted: bool = True):
         components, hosts = ["platform"], {"airflow": BUILTIN, "mcp": MCP}
     else:
         components, hosts = ["mcp"], {"mcp": MCP}
-    write_nginx(tmp_path, components, hosts, "vm", services=[SITE])
+    write_nginx(tmp_path, components, hosts, "vm", services=[SITE], standalone_gate=not cross_vm)
     letsencrypt = _letsencrypt(tmp_path, [HOST, BUILTIN, MCP])
     certs = tmp_path / "certs"
     ca = certs / f"{HOST}.crt"

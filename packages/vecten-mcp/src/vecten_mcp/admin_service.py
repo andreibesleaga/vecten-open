@@ -1,9 +1,12 @@
 """The one administrative service behind the admin API, the admin tools and the panel."""
 
+import threading
+from typing import NotRequired, TypedDict
+
 from sqlalchemy import select
 
 from vecten_mcp.analytics import Analytics
-from vecten_mcp.audit import masked
+from vecten_mcp.audit import DEFAULT_AUDIT_RETENTION_DAYS, masked
 from vecten_mcp.auth.service import is_admin
 from vecten_mcp.state import memberships
 
@@ -47,6 +50,7 @@ WRITES = frozenset(
         "groups/member",
         "groups/bind",
         "groups/confirm",
+        "groups/confirm-role",
         "groups/unbind",
         "grant",
         "revoke",
@@ -78,9 +82,19 @@ TOOL_OPERATIONS = frozenset(
         "apps",
     }
 )
-SETTINGS = {
+
+
+class SettingSpec(TypedDict):
+    default: int | bool | str
+    minimum: int | None
+    maximum: int | None
+    description: str
+    choices: NotRequired[tuple[str, ...]]
+
+
+SETTINGS: dict[str, SettingSpec] = {
     "audit_retention_days": {
-        "default": 90,
+        "default": DEFAULT_AUDIT_RETENTION_DAYS,
         "minimum": 1,
         "maximum": 3650,
         "description": "Days an audit row and its access events are kept.",
@@ -154,6 +168,9 @@ def integer(value, name):
     return value
 
 
+SETTINGS_LOCK = threading.Lock()
+
+
 class AdminService:
     def __init__(self, runtime):
         from vecten_mcp.tool_service import ToolService
@@ -162,8 +179,15 @@ class AdminService:
         self.tools = getattr(runtime, "tool_service", None) or ToolService(runtime)
 
     def authorize(self, caller):
-        if not is_admin(caller) or not any(
-            p["admin"] and p["enabled"] for p in self.state.principals()
+        # Read when the operation starts: a request can wait for a worker while its caller is
+        # disabled or loses the admin flag.
+        current = self.state.principal(caller.principal["id"])
+        if (
+            not is_admin(caller)
+            or not current
+            or not current["enabled"]
+            or not current["admin"]
+            or not any(p["admin"] and p["enabled"] for p in self.state.principals())
         ):
             raise AdminRefused("human admin required; configure the first admin and sign in")
 
@@ -257,6 +281,10 @@ class AdminService:
             return access.bind(data["group"], data["role"])
         if operation == "groups/confirm":
             return access.confirm_binding(data["group"])
+        if operation == "groups/confirm-role":
+            if not isinstance(data.get("role"), str):
+                raise ValueError("confirmation needs the expected role")
+            return access.confirm_binding(data["group"], expected_role=data["role"])
         if operation == "groups/unbind":
             return access.unbind(data["group"])
         if operation == "groups/delete":
@@ -331,9 +359,11 @@ class AdminService:
         ):
             raise ValueError("setting is outside the permitted range")
         pools = getattr(self.runtime, "pools", None)
-        if key == "session_idle_seconds" and pools:
-            pools.idle_timeout = value
-        self.state.put("settings", key, {"value": value})
+        # Writes run on worker threads; the live pool must end on the value that was stored.
+        with SETTINGS_LOCK:
+            self.state.put("settings", key, {"value": value})
+            if key == "session_idle_seconds" and pools:
+                pools.idle_timeout = value
         return {"key": key, "value": value}
 
     def audit(self, data):
@@ -367,6 +397,7 @@ class AdminService:
         fields = {(f["dataset"], f["field"]): f["count"] for f in usage["fields"]}
         metrics = {m["name"]: m["count"] for m in usage["metrics"]}
         platform = bool(getattr(service, "platform", False))
+        homes = current.homes if current else {}
 
         def described_in(dataset, field):
             if platform:
@@ -399,7 +430,7 @@ class AdminService:
             "metrics": [
                 {
                     "name": name,
-                    "dataset": current.homes.get(name),
+                    "dataset": homes.get(name),
                     "description": metric.get("description", ""),
                     "count": metrics.get(name, 0),
                     "described_in": f"osi/metrics.json: metric {name}",

@@ -274,8 +274,10 @@ own grants and row access policies, by binding it:
 2. An administrator reviews the role and runs the grant.
 3. `vecten group bind finance finance_analyst --confirm` checks that the group's role holds
    the bound role (`SHOW GRANTS TO ROLE` on Snowflake, `pg_auth_members` with inherit on
-   Postgres) and records it. Binding a confirmed role again prints its grant and keeps the
-   record.
+   Postgres) and confirms the binding created in step 1. Binding a confirmed role again
+   prints its grant and keeps the record. The CLI allows five minutes for Snowflake to check
+   the role hierarchy. If the request times out, run `vecten group list --env <env>` for the
+   same environment to see whether the server recorded the binding.
 
 `vecten group unbind finance` forgets the binding and prints the revoke for an administrator
 to run. Each reconciliation reads the roles granted to every group's role. Access health and
@@ -456,19 +458,19 @@ The provisioner credential and OAuth signing key are standing power available to
 who compromises the MCP process. The server does not store per-person warehouse credentials.
 Passwords are hashed with argon2id; bearer tokens, setup/device codes, and service client
 secrets are stored as hashes. Private signing keys remain in the secret provider: the local private Docker volume, AWS
-Secrets Manager, or Scaleway Secret Manager. Cloud credentials restrict access to this project's
+Secrets Manager, Scaleway Secret Manager, or Azure Key Vault. Cloud credentials restrict access to this project's
 environment and component secrets.
 
 In a deployed environment with `mcp`, the MCP VM is also the setup host: its cloud identity
 reads the database instances' master credentials to run the setup SQL. The MCP container can
-use that identity, through the instance metadata service on AWS and through the VM's API key in
-its environment on Scaleway. Code that runs inside the MCP container can therefore act as the
+use that identity, through the instance metadata service on AWS and Azure and through the VM's
+API key in its environment on Scaleway. Code that runs inside the MCP container can therefore act as the
 database administrator, which includes changing or deleting audit records. Under the `minimal`
 profile, DAG code runs on the same VM and has the same reach. Treat a compromise of the MCP
 process, or of DAG code under `minimal`, as a compromise of the databases.
 
 On a deployed environment the MCP server and Airflow require TLS on their Postgres
-connections. The loader and dbt use TLS whenever the server offers it, as both clouds' managed
+connections. The loader and dbt use TLS whenever the server offers it, as every cloud's managed
 Postgres does. None of these connections verifies the server's certificate: they rely on the
 private network for the database's identity, so a party that can redirect traffic inside that
 network can impersonate the database.
@@ -493,8 +495,8 @@ This procedure applies when `components = ["mcp"]` and `[warehouse] existing = t
 `vecten.toml`: MCP connects to an existing warehouse without running Vecten's ingestion platform.
 Run `vecten mcp provisioner-script` to review SQL for a warehouse administrator. On Snowflake,
 first configure the cloud deployment settings using `vecten init --deploy`, as described in the
-[AWS deployment guide](deploy-aws.md) or
-[Scaleway deployment guide](deploy-scaleway.md). The environment's domain, the `domain` in
+[AWS deployment guide](deploy-aws.md),
+[Scaleway deployment guide](deploy-scaleway.md) or [Azure deployment guide](deploy-azure.md). The environment's domain, the `domain` in
 `deploy/envs/<env>.tfvars` (for `prod`, `[deploy] domain`), determines the public HTTPS issuer and
 JWKS URL. On its first run the script generates the provisioner's key pair into the
 laptop's store as `MCP_PROVISIONER_PRIVATE_KEY`, kept on one line because the local `.env`

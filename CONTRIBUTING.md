@@ -42,8 +42,18 @@ are out of sync.
 
 ## Tests
 
-Lint with `uv run ruff check .` and `uv run ruff format --check .`. The unit suite runs with no
-services:
+`make setup` installs the packages, enables the pre-commit hook and reports which tools each
+test tier below still needs; `make setup BROWSERS=1` also installs Playwright's browsers.
+
+`make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, ty, the comment
+lint on what your branch adds, the wheel and versions checks, and the unit suite. `make help`
+lists the other targets, one per command below.
+
+Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with
+`uv run ty check`, which CI runs and which must report nothing. Fix the type rather than
+silencing the checker. A `# ty: ignore[<rule>]` is for two cases only, each with a comment
+saying which: a third-party library whose own annotations are wrong, and a test that passes
+invalid input on purpose to prove the code refuses it. The unit suite runs with no services:
 
     uv run pytest -m "not docker and not network and not terraform and not browser and not snowflake_live" -n auto --dist loadgroup
 
@@ -64,7 +74,7 @@ module's `tests/`; real deploys happen on the maintainers' sandboxes before a re
 Write comments that explain the constraint that makes the code correct. Keep change history
 in Git. The dev group includes
 the windbag comment linter. Run `uv run windbag check --staged` before committing. CI uses the same staged check for the comments introduced by the entire
-pull request. To audit existing comments too, run `uv run windbag check --all`. Both checks use
+pull request; `make comments` runs that check locally on your committed branch. To audit existing comments too, run `uv run windbag check --all`. Both checks use
 windbag's default rules.
 
 To enable the supplied pre-commit hook in a fresh clone, run
@@ -144,14 +154,15 @@ distributions share one, and the tag is `v<version>`.
 3. Tag the merge commit `v<version>` with an annotated tag and push the tag. The Terraform
    modules are fetched by this tag, so nothing deploys from the version before it exists.
    Pushing the tag starts the `publish` workflow, which refuses a tag that does not name the
-   version in the tree or does not sit on `main`.
+   version in the tree, does not sit on `main` or has no section of its own in the changelog.
 4. Approve the `publish` run in the `release` environment. A release takes one approval, for
    the packages: the run waits for it before anything is published, then publishes the
    packages to PyPI. The images build after that with no approval of their own and can take
    long (up to three hours: the arm64 builds run under emulation); they are pushed to
    `ghcr.io/vecten` and checked to hold both platforms. The `verify` job then installs the
-   published version, and the release is done when `verify` is green. Nothing is published by
-   hand. The one-time setup the workflow relies on is in `docs/releasing.md`.
+   published version. Once `verify` is green, the `release-page` job creates the version's
+   GitHub Release from its changelog section, and the release is done when that job is green.
+   A candidate gets no Release. Nothing is published by hand. The one-time setup the workflow relies on is in `docs/releasing.md`.
 5. Rename the merged branch to `release/<next patch>`. Its open pull requests follow the
    rename; deleting the branch would move them onto `main`.
 

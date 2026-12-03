@@ -218,6 +218,9 @@ def _vm_runtime_env(cloud: str | None) -> dict:
     }
     if cloud == "scaleway":
         env |= {var: f"${{{var}}}" for var in SCALEWAY_RUNTIME_VARS}
+    if cloud == "azure":
+        # DefaultAzureCredential in the containers picks the host's identity by this ID.
+        env["AZURE_CLIENT_ID"] = "${AZURE_CLIENT_ID}"
     return env
 
 
@@ -307,6 +310,15 @@ def _airflow_common(
         common["environment"] |= account_env
         if cloud == "scaleway":
             common["environment"]["AIRFLOW_CONN_AWS_DEFAULT"] = "${AIRFLOW_CONN_AWS_DEFAULT}"
+        if cloud == "azure":
+            # The agent defines the connection with the host identity's client ID (S7).
+            common["environment"] |= {
+                "AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID": "wasb_default",
+                "AIRFLOW_CONN_WASB_DEFAULT": "${AIRFLOW_CONN_WASB_DEFAULT}",
+                "AIRFLOW__AZURE_REMOTE_LOGGING__REMOTE_WASB_LOG_CONTAINER": (
+                    "${AIRFLOW_REMOTE_LOG_CONTAINER}"
+                ),
+            }
         common["volumes"] += [
             "../ship/build-lineage.json:/opt/airflow/build-lineage.json:ro",
             f"{VM_RUN_DIR}/airflow_passwords.json:{PASSWORDS_FILE_TARGET}",
@@ -889,6 +901,11 @@ def write_extension_dag_loader(stack_dir: Path) -> None:
 
 
 def write_compose(project_root: Path, config: VectenConfig) -> Path:
+    path, _ = write_local_compose(project_root, config)
+    return path
+
+
+def write_local_compose(project_root: Path, config: VectenConfig) -> tuple[Path, bool]:
     stack_dir = project_root / STACK_DIR
     stack_dir.mkdir(parents=True, exist_ok=True)
     if config.has("platform"):
@@ -912,4 +929,4 @@ def write_compose(project_root: Path, config: VectenConfig) -> Path:
     override = project_root / "orchestration" / "docker-compose.override.yml"
     files = [str(path)] + ([str(override)] if override.is_file() else [])
     (stack_dir / "compose.project").write_text("\n".join(files) + "\n")
-    return path
+    return path, "login-gate" in doc["services"]

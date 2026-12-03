@@ -28,6 +28,8 @@ from vecten_shared.stack_secrets import (
 )
 
 if TYPE_CHECKING:
+    from jsonschema.protocols import Validator
+
     from vecten_shared.config import VectenConfig
     from vecten_shared.extension_record import Extension
 
@@ -97,14 +99,16 @@ def _manifest_failure(extension: str, key: str, problem: str) -> Failure:
 
 
 @cache
-def _settings_validator_class():
+def _settings_validator_class() -> type[Validator]:
     from jsonschema import Draft202012Validator, ValidationError, validators
 
     def multiple_of(validator, divisor, value, schema):
         if validator.is_type(value, "number"):
             # JSON and TOML spell numbers in base ten. Exact ratios preserve that spelling
             # for divisibility even when float division rounds in either direction.
-            if Fraction(str(value)) % Fraction(str(divisor)):
+            if isinstance(value, float) and not math.isfinite(value):
+                yield ValidationError(f"{value} is not a finite number")
+            elif Fraction(str(value)) % Fraction(str(divisor)):
                 yield ValidationError(f"{value} is not a multiple of {divisor}")
 
     return validators.extend(Draft202012Validator, {"multipleOf": multiple_of})
@@ -267,10 +271,10 @@ def check_settings(config: VectenConfig, record: dict[str, Extension], env: str)
                 )
             continue
         schema = {**entry.settings, "type": "object", "additionalProperties": False}
-        properties = schema.get("properties", {})
+        properties = entry.settings.get("properties", {})
         for key in sorted(set(values) - set(properties)):
             raise _settings_failure(namespace, key, env, "unknown setting")
-        for key in schema.get("required", []):
+        for key in entry.settings.get("required", []):
             if key not in values:
                 raise _settings_failure(namespace, key, env, "required and not set")
         validator = _settings_validator_class()(schema)

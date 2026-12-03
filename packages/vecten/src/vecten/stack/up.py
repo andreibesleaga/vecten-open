@@ -19,17 +19,16 @@ from vecten.stack.compose import (
     STACK_DIR,
     compose_project_name,
     local_hostnames,
-    needs_gate,
     service_host_name,
     services_to_run,
-    write_compose,
+    write_local_compose,
 )
 from vecten.stack.docker import DockerRunner, SubprocessDocker
 from vecten.stack.env import ensure_local_env
 from vecten.stack.images import RUNTIME, SOURCES_DIR, base_image, write_project_layer
 from vecten.stack.nginx import AIRFLOW_HEALTH_PATH, HOST_KEYS, service_site, write_nginx
 from vecten_shared.airflow_resources import effective_resources
-from vecten_shared.config import load_config
+from vecten_shared.config import Component, load_config
 from vecten_shared.declarations import check_settings
 from vecten_shared.extension_record import read_record as read_extension_record
 from vecten_shared.output import ExitCode, Failure
@@ -57,7 +56,7 @@ class UpResult:
     stack_dir: Path
     # The loopback Airflow API and its user for the Airflow MCP server; empty without platform.
     airflow_api: dict[str, str]
-    left_out: list[str]
+    left_out: list[Component]
     # Each started service's health, or why Compose could not start it.
     services: dict[str, str]
     # What the started services reserve together on this machine.
@@ -185,7 +184,7 @@ def up(project_root: Path, runner: DockerRunner, wait_seconds: int = 240) -> UpR
                     ExitCode.REFUSED, f"Airflow API account {username} uses the admin username"
                 )
     stack_dir = project_root / STACK_DIR
-    write_compose(project_root, config)
+    _, gate = write_local_compose(project_root, config)
     running = services_to_run(config, "local", components, stack_dir)
     names = {bound.compose_name: bound.key for bound in running}
     hosts = local_hostnames()
@@ -203,6 +202,7 @@ def up(project_root: Path, runner: DockerRunner, wait_seconds: int = 240) -> UpR
         admin_panel=config.mcp.admin_panel,
         admin_allow=config.mcp.admin_allow,
         services=sites,
+        standalone_gate=gate,
     )
     served = {HOST_KEYS[c]: hosts[HOST_KEYS[c]] for c in components}
     ensure_self_signed(stack_dir, [*served.values(), *(site.host for site in sites)])
@@ -222,7 +222,7 @@ def up(project_root: Path, runner: DockerRunner, wait_seconds: int = 240) -> UpR
     git_extensions.write_sources(project_root, config, stack_dir / SOURCES_DIR, keep=True)
     write_project_layer(stack_dir, config, registry)
     profiles = [*components, "local"]
-    if "mcp" in components and needs_gate(config, record, "local"):
+    if gate:
         # Postgres only runs initdb scripts on an empty volume. Upgrade existing volumes
         # before the gate starts, using the setup credentials already scoped to Postgres.
         for prepare in (

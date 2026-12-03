@@ -15,6 +15,7 @@ def exporter():
     spec = importlib.util.spec_from_file_location(
         "prepare_release", REPO / "scripts/prepare_release.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -49,6 +50,9 @@ def source(tmp_path):
         "AGENTS.md": "Private decisions\n",
         "CONTRIBUTING.md": "# Contributing\n",
         "SECURITY.md": "# Security\n",
+        "Makefile": "help:\n",
+        ".githooks/pre-commit": "#!/bin/sh\n",
+        ".terraform-version": "1.16.0\n",
         ".github/ISSUE_TEMPLATE/bug.yml": "name: Bug\n",
         "LICENSE": "Apache License\n",
         "docs/GLOSSARY.md": "# Glossary\n",
@@ -93,7 +97,14 @@ def test_export_has_no_internal_material_or_history(tmp_path):
     agents = (dest / "AGENTS.md").read_text()
     assert "Private" not in agents and UNIT_SELECTION in agents
     assert len(agents.splitlines()) < 60
-    for rel in ("CONTRIBUTING.md", "SECURITY.md", ".github/ISSUE_TEMPLATE/bug.yml"):
+    for rel in (
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "Makefile",
+        ".githooks/pre-commit",
+        ".terraform-version",
+        ".github/ISSUE_TEMPLATE/bug.yml",
+    ):
         assert (dest / rel).is_file(), rel
     assert subprocess.check_output(["git", "status", "--porcelain"], cwd=root) == b""
 
@@ -184,6 +195,11 @@ def test_every_root_file_the_tests_and_ci_need_is_exported():
     # The root conftest defines --shard, which CI passes, and closes the state stores whose
     # ResourceWarnings would otherwise fail the suite under filterwarnings = error.
     assert {"conftest.py", "pyproject.toml", "uv.lock"} <= exporter().ROOT_FILES
+
+
+def test_public_agents_md_names_the_type_check_ci_runs():
+    assert "- Types: `uv run ty check`" in exporter().PUBLIC_AGENTS
+    assert "baseline" not in exporter().PUBLIC_AGENTS
 
 
 def test_contributing_pytest_selection_matches_agents_md():

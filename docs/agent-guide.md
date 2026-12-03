@@ -94,7 +94,7 @@ the same major and minor version. If it matches, use that executable for `next -
 If the CLI is missing or incompatible, tell the person you will install a compatible
 copy as a user tool with uv. Run `command -v uv`. If it is missing, give the person the
 [uv installation instructions](https://docs.astral.sh/uv/getting-started/installation/)
-and resume once uv is available. Run `uv tool install --upgrade --python 3.14 'vecten~=0.1.2'`.
+and resume once uv is available. Run `uv tool install --upgrade --python 3.14 'vecten~=0.2.0'`.
 If uv offers only a Python prerelease, update uv using its original installation method
 and retry with stable Python 3.14. Run `uv tool dir --bin` and append `/vecten` to the
 printed directory. Use that absolute path for `version --json` and every subsequent
@@ -120,7 +120,7 @@ The local stack also needs a running Docker daemon when the guide reaches `vecte
   | 0 | OK | Continue. |
   | 1 | INTERNAL | A bug in vecten. Show the human the `error` and stop. |
   | 2 | USAGE | The command line or the value was wrong; the `error` says how. Fix it, or ask the human again for a value they gave. |
-  | 3 | PREREQUISITE | Something is missing first; the `error` names it. Show the human and resolve it together. |
+  | 3 | PREREQUISITE | If the error includes `resume`, watch that existing run and show the human any `after_success` guidance. Otherwise resolve the prerequisite named in the error. |
   | 4 | REFUSED | The project's state forbids it. Show the human the `error`; never force it. |
   | 5 | TOOL_FAILED | Docker, dlt, dbt or the cloud failed. Show the human the `error`; a skill in charge of that step says how to fix it. |
   | 6 | CONFIG | A project file is invalid; the `error` names it. |

@@ -44,10 +44,11 @@ from vecten_shared.versions import normalize_name
 
 CONFIG_FILE = "vecten.toml"
 Component = Literal["platform", "mcp"]
+DEFAULT_COMPONENTS: tuple[Component, ...] = ("platform", "mcp")
 Size = Literal["small", "medium", "large"]
 Profile = Literal["standard", "minimal"]
 WarehouseKind = Literal["postgres", "snowflake"]
-Cloud = Literal["aws", "scaleway"]
+Cloud = Literal["aws", "scaleway", "azure"]
 
 
 class Strict(BaseModel):
@@ -119,7 +120,7 @@ def deploy_value_problem(key: str, value: str) -> str | None:
     return None if ok else f"{key} must be {DEPLOY_VALUE_RULES[key]}; got {value!r}"
 
 
-def check_deploy_value(key: str, value: str | None) -> str | None:
+def check_deploy_value[V: str | None](key: str, value: V) -> V:
     problem = None if value is None else deploy_value_problem(key, value)
     if problem:
         raise ValueError(problem)
@@ -165,6 +166,7 @@ class DeploySection(Strict):
     @field_validator("region", "domain", "dns_zone", "github_repository")
     @classmethod
     def _deploy_value(cls, value: str, info: ValidationInfo) -> str:
+        assert info.field_name is not None, "a field validator always runs for a named field"
         return check_deploy_value(info.field_name, value)
 
     @field_validator("promotion")
@@ -551,7 +553,7 @@ class VectenConfig(Strict):
     packages: PackagesSection = Field(default_factory=PackagesSection)
     users: int = Field(gt=0)
     size: Size = "small"
-    components: list[Component] = Field(default_factory=lambda: ["platform", "mcp"])
+    components: list[Component] = Field(default_factory=lambda: list(DEFAULT_COMPONENTS))
     profile: Profile = "standard"
     wanted: list[str] = Field(default_factory=list)
     extensions: list[str] = Field(default_factory=list)
@@ -685,10 +687,12 @@ class VectenConfig(Strict):
             where = f"settings.{namespace}"
             if namespace != PROJECT_SETTINGS and namespace not in listed:
                 raise ValueError(f"{where}: no extension of that name is listed in extensions")
-            if is_toml_time(table):
-                raise ValueError(
-                    f"{where}: a TOML date or time, inf or nan has no JSON type; use a string"
-                )
+            for key, value in table.items():
+                if is_toml_time(value):
+                    raise ValueError(
+                        f"{where}.{key}: a TOML date or time, inf or nan has no JSON type; "
+                        "use a string"
+                    )
             overrides = table.get("env", {})
             if not isinstance(overrides, dict):
                 raise ValueError(f"{where}.env: a table of environments, such as env.prod")

@@ -1,4 +1,20 @@
+import os
+
 import pytest
+
+# Git reads $XDG_CONFIG_HOME/git/ignore and attributes with no config entry naming them, so
+# only pinning the settings themselves keeps those files out. GIT_CONFIG_GLOBAL needs Git 2.32.
+ISOLATED_GIT_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": os.devnull,
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": os.devnull,
+    "GIT_CONFIG_KEY_2": "core.hooksPath",
+    "GIT_CONFIG_VALUE_2": os.devnull,
+}
 
 
 def pytest_addoption(parser):
@@ -7,6 +23,13 @@ def pytest_addoption(parser):
         metavar="I/N",
         help="run only the I-th of N interleaved slices of the selected tests (I from 1)",
     )
+
+
+def pytest_configure(config):
+    # CI has no global Git config. A developer's signing, ignore file or hooks would otherwise
+    # change what the tests' repositories hold and fail tests that pass in CI. Set for the
+    # whole session, before any fixture of any scope runs; xdist workers inherit it.
+    os.environ.update(ISOLATED_GIT_ENV)
 
 
 def _shard(spec: str) -> tuple[int, int]:

@@ -6,8 +6,13 @@ contracts). Python 3.14 and uv.
 
 ## Commands
 
-- Setup: `uv sync --locked --all-packages`
+`make help` lists wrappers for the commands below; `make preflight` runs CI's lint and unit
+jobs before a push.
+
+- Setup: `make setup` (packages, the pre-commit hook, a tool check), or `uv sync --locked --all-packages`
 - Lint: `uv run ruff check .` and `uv run ruff format --check .`
+- Types: `uv run ty check` must report nothing. A `ty: ignore[rule]` is only for a library's
+  wrong annotations or a test's deliberate invalid input, with a comment saying which.
 - Comment lint: `uv run windbag check --staged` (or `--all` for the full tree). To enable the staged check in a fresh clone,
   run `git config --local core.hooksPath .githooks`.
 - Unit tests: `uv run pytest -m "not docker and not network and not terraform and not browser and not snowflake_live" -n auto --dist loadgroup`

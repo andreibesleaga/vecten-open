@@ -56,7 +56,9 @@ def members(path: Path) -> dict[str, tarfile.TarInfo]:
 
 def read(path: Path, name: str) -> str:
     with tarfile.open(path, "r:gz") as tar:
-        return tar.extractfile(name).read().decode("utf-8")
+        member = tar.extractfile(name)
+        assert member is not None, name
+        return member.read().decode("utf-8")
 
 
 def test_ship_carries_api_account_secret_references_only_on_the_platform(project, tmp_path):
@@ -159,10 +161,18 @@ def test_compose_file_is_for_this_host_only(project, tmp_path):
     assert set(mcp["services"]) == {"mcp-server", "nginx"}
 
 
-def test_dockerfiles_build_on_the_published_base_images(project, tmp_path):
+def test_dockerfiles_build_on_the_published_base_images(project, tmp_path, monkeypatch):
+    monkeypatch.delenv("VECTEN_IMAGE_REGISTRY", raising=False)
     bundle = build(project, tmp_path / "out")
     text = read(bundle, ".vecten/stack/build/airflow.Dockerfile")
     assert text.startswith(f"FROM ghcr.io/vecten/vecten-airflow:{VERSIONS.vecten}\n")
+
+
+def test_a_job_naming_an_image_registry_builds_on_its_base_images(project, tmp_path, monkeypatch):
+    monkeypatch.setenv("VECTEN_IMAGE_REGISTRY", "example.azurecr.io/")
+    bundle = build(project, tmp_path / "out")
+    text = read(bundle, ".vecten/stack/build/airflow.Dockerfile")
+    assert text.startswith(f"FROM example.azurecr.io/vecten-airflow:{VERSIONS.vecten}\n")
 
 
 def test_nginx_conf_uses_letsencrypt_for_the_host_names(project, tmp_path):
@@ -253,7 +263,10 @@ def test_host_json_carries_the_declared_areas_only_when_there_are_some(project, 
             m.name for m in second.getmembers() if m.isfile() and m.name != "vecten.toml"
         ]
         for name in names:
-            assert first.extractfile(name).read() == second.extractfile(name).read(), name
+            first_member = first.extractfile(name)
+            second_member = second.extractfile(name)
+            assert first_member is not None and second_member is not None, name
+            assert first_member.read() == second_member.read(), name
 
 
 def test_setup_host_is_flagged(project, tmp_path):
@@ -373,6 +386,7 @@ def test_agent_loads_the_staged_host_json(project, tmp_path):
     spec = importlib.util.spec_from_file_location(
         "shipped_agent", release / ".vecten" / "ship" / "apply.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     host = module.load_host(release)
@@ -524,6 +538,7 @@ def test_bundle_ships_the_extension_record(project, tmp_path):
     config = load_config(project)
     for component in locking.components(config):
         roots = locking.roots(config, {}, {}, component)
+        assert roots is not None, component
         stamp = locking.stamp_line(component, locking.inputs_hash(component, roots))
         (project / locking.LOCK_FILES[component]).write_text(stamp + "\n")
     bundle = build(project, tmp_path / "out")

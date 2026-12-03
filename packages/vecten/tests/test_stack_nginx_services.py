@@ -28,7 +28,14 @@ def site(host="bot.data.acme.com", routes=None, health="/healthz"):
 
 def conf(*sites, mode="vm", components=("platform", "mcp")):
     hosts = VM_HOSTS if mode == "vm" else LOCAL_HOSTS
-    return generate_nginx_conf(list(components), hosts, mode, services=list(sites))
+    return generate_nginx_conf(
+        list(components),
+        hosts,
+        mode,
+        services=list(sites),
+        standalone_gate="mcp" in components
+        and any(r.access == "login" for s in sites for r in s.routes),
+    )
 
 
 def servers(text: str) -> list[str]:
@@ -48,6 +55,13 @@ def test_a_project_without_services_renders_the_same_bytes():
         before = generate_nginx_conf(["platform", "mcp"], hosts, mode)
         assert generate_nginx_conf(["platform", "mcp"], hosts, mode, services=[]) == before
         assert "vecten" not in before.lower()
+
+
+def test_missing_local_gate_never_generates_a_proxy_to_its_container():
+    private = site(routes=[ServiceRoute("/", "login")])
+    text = generate_nginx_conf(["mcp"], VM_HOSTS, "vm", services=[private], standalone_gate=False)
+    assert "login-gate:8002" not in text
+    assert "return 503;" in locations(tls(text, private.host))["/"]
 
 
 def test_a_service_hostname_gets_a_challenge_server_and_a_tls_server():
@@ -153,11 +167,11 @@ def test_the_gate_cookies_are_stripped_by_maps_that_keep_every_other_cookie():
     assert "map $vecten_cookie_stripped $vecten_cookie_stripped_twice {" in text
     assert "map $vecten_cookie_stripped_twice $vecten_service_cookie {" in text
     assert text.index("map $http_cookie") < text.index("server {")
-    passes = [
-        (re.search(rf'"~\*(\^.*?)" "\$vecten_cookie_{a}\$vecten_cookie_{b}";', text), a, b)
-        for a, b in (("before", "after"), ("head", "tail"))
-    ]
-    assert all(found for found, _, _ in passes)
+    passes: list[tuple[re.Match[str], str, str]] = []
+    for a, b in (("before", "after"), ("head", "tail")):
+        found = re.search(rf'"~\*(\^.*?)" "\$vecten_cookie_{a}\$vecten_cookie_{b}";', text)
+        assert found, (a, b)
+        passes.append((found, a, b))
 
     def strip(cookie):
         for found, a, b in passes:

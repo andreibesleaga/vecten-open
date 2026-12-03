@@ -47,7 +47,9 @@ def test_ordinary_secret_names_are_accepted(name):
     ],
 )
 def test_reserved_and_malformed_secret_names_are_refused(name, said):
-    assert said in d.secret_problem(name)
+    problem = d.secret_problem(name)
+    assert problem is not None
+    assert said in problem
 
 
 def test_a_secret_goes_to_the_component_its_prefix_names():
@@ -308,6 +310,20 @@ def test_setting_constraints_name_the_invalid_value(spec, bad, good):
     d.check_settings(config(settings={"acme": {"option": good}}), record(schema), "local")
     with pytest.raises(Failure, match=r"settings\.acme\.option"):
         d.check_settings(config(settings={"acme": {"option": bad}}), record(schema), "local")
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_nonfinite_multiple_reports_the_setting(value):
+    schema = {"properties": {"price": {"type": "number", "multipleOf": 0.01}}}
+    with pytest.raises(ValueError, match=r"settings\.acme\.price"):
+        config(settings={"acme": {"price": value}})
+    cfg = config()
+    cfg.settings["acme"] = {"price": value}
+    with pytest.raises(Failure, match=r"settings\.acme\.price.*finite"):
+        d.check_settings(cfg, record(schema), "local")
+    schema["properties"]["price"]["multipleOf"] = value
+    with pytest.raises(Failure, match="not plain JSON"):
+        d.check_schema("acme", schema)
 
 
 def test_nested_default_must_be_part_of_top_level_object():

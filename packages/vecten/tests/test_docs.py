@@ -17,14 +17,19 @@ def cli_section(title: str) -> str:
     return CLI.read_text().split(f"\n## {title}\n")[1].split("\n## ")[0]
 
 
-def top_level_commands() -> set[str]:
+def root_group() -> TyperGroup:
     root = get_command(app)
     assert isinstance(root, TyperGroup)
+    return root
+
+
+def top_level_commands() -> set[str]:
+    root = root_group()
     return {name for name, cmd in root.commands.items() if not getattr(cmd, "hidden", False)}
 
 
 def test_hidden_dev_group_is_excluded():
-    assert "dev" in get_command(app).commands
+    assert "dev" in root_group().commands
     assert "dev" not in top_level_commands()
 
 
@@ -75,6 +80,7 @@ def test_readme_links_the_deep_dives():
         "why-vecten",
         "deploy-aws",
         "deploy-scaleway",
+        "deploy-azure",
     ):
         assert f"](docs/{page}.md)" in text, page
 
@@ -226,8 +232,9 @@ def test_deploy_aws_page_gives_the_steps_in_order():
         assert phrase in flat, phrase
 
 
-def test_deploy_scaleway_page_gives_the_steps_in_order():
-    flat = " ".join((REPO / "docs" / "deploy-scaleway.md").read_text().split())
+@pytest.mark.parametrize("page", ["deploy-scaleway", "deploy-azure"])
+def test_deploy_page_gives_the_steps_in_order(page):
+    flat = " ".join((REPO / "docs" / f"{page}.md").read_text().split())
     steps = [
         "`vecten init --deploy`",
         "`vecten github init`",
@@ -239,14 +246,16 @@ def test_deploy_scaleway_page_gives_the_steps_in_order():
     at = [flat.find(step) for step in steps]
     assert -1 not in at, dict(zip(steps, at, strict=True))
     assert at == sorted(at), dict(zip(steps, at, strict=True))
+    cloud = {
+        "deploy-scaleway": ("`scw init`", "VECTEN_SCW_ACCESS_KEY", "terraform/scaleway"),
+        "deploy-azure": ("`az login`", "federated credentials", "terraform/azure"),
+    }[page]
     for phrase in (
-        "`scw init`",
+        *cloud,
         "OIDC",
-        "VECTEN_SCW_ACCESS_KEY",
         "database_public_cidrs",
         "docs/runbook.md",
         "`vecten destroy --env prod`",
-        "terraform/scaleway",
     ):
         assert phrase in flat, phrase
     assert "dns_project_id" not in flat

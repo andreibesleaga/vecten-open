@@ -93,6 +93,58 @@ def test_admin_requests_carry_token_and_refresh_privately(tmp_path):
     assert len(seen) == 2 and cache.load("https://mcp.example")["refresh_token"] == "next"
 
 
+@pytest.mark.parametrize("operation", ["groups/bind", "groups/confirm-role"])
+@pytest.mark.parametrize(
+    ("timeout", "hint"),
+    [
+        (httpx.ReadTimeout, r"may still be working.*vecten group list --env staging"),
+        (httpx.ConnectTimeout, "verify the endpoint"),
+        (httpx.PoolTimeout, "verify the endpoint"),
+    ],
+)
+def test_slow_binding_has_its_own_timeout_and_recovery_hint(tmp_path, operation, timeout, hint):
+    from vecten.mcp_client import request_admin
+
+    cache = TokenCache(tmp_path / "tokens.json")
+    cache.save("https://mcp.example", {"access_token": "t", "expires_at": 1e12})
+
+    def handle(req):
+        assert req.extensions["timeout"]["read"] == 300
+        assert req.extensions["timeout"]["connect"] == 30
+        raise timeout("no response", request=req)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        with pytest.raises(Failure, match=hint):
+            request_admin(
+                "https://mcp.example", operation, {}, cache=cache, http=http, env="staging"
+            )
+
+
+def test_older_server_checks_the_named_role_before_confirming(tmp_path):
+    from vecten.mcp_client import request_admin
+
+    cache = TokenCache(tmp_path / "tokens.json")
+    cache.save("https://mcp.example", {"access_token": "t", "expires_at": 1e12})
+    calls = []
+
+    def handle(req):
+        calls.append((req.url.path.removeprefix("/api/admin/"), json.loads(req.content)))
+        if len(calls) == 1:
+            return httpx.Response(404, json={"ok": False, "error": "unknown mutation"})
+        return httpx.Response(200, json={"ok": True, "data": {"confirmed": len(calls) == 3}})
+
+    data = {"group": "finance", "role": "fin_reader"}
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        assert request_admin(
+            "https://mcp.example", "groups/confirm-role", data, cache=cache, http=http
+        )["confirmed"]
+    assert calls == [
+        ("groups/confirm-role", data),
+        ("groups/bind", data),
+        ("groups/confirm", {"group": "finance"}),
+    ]
+
+
 def test_an_admin_read_sends_its_parameters_in_the_query(tmp_path):
     from vecten.mcp_client import request_admin
 
@@ -385,7 +437,9 @@ def logged_in_project(tmp_path, monkeypatch):
 def test_a_completed_login_records_the_session_without_a_token(invoke, logged_in_project, flag):
     r = invoke("login", "--env", "prod", flag, "--json")
     assert r.exit_code == 0, r.stdout
-    assert read_record(logged_in_project, "login/prod")["client_id"] == "cli-1"
+    record = read_record(logged_in_project, "login/prod")
+    assert record is not None
+    assert record["client_id"] == "cli-1"
     text = (logged_in_project / ".vecten" / "records" / "login" / "prod.json").read_text()
     assert "a-token" not in text and "r-token" not in text
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -134,8 +134,8 @@ def require_ci_git_credential(
         shipped = CommitFiles(config, read_extension_record(project_root) or {})
     private = [
         name
-        for name, (_, entry) in registered_sources(shipped.config, shipped.record).items()
-        if not entry.git.public
+        for name, source in registered_sources(shipped.config, shipped.record).items()
+        if not source.origin.public
     ]
     if not private:
         return []
@@ -178,7 +178,7 @@ def check_facts(config: VectenConfig, env: str) -> dict[str, bool]:
     return {"bootstrapped": is_bootstrapped(config, env), "deployed": is_deployed(config, env)}
 
 
-def export_facts(found: dict[str, bool | str]) -> None:
+def export_facts(found: Mapping[str, bool | str]) -> None:
     """Append a `name=value` line per fact to the step's output file when Actions provides
     one: `true` or `false` for a flag, the text itself for a name such as `env`."""
     path = os.environ.get(GITHUB_OUTPUT_VAR)
@@ -474,7 +474,18 @@ def _deploy(
             if has_snowflake_root(named)
             else None
         )
-        followed = dispatch_and_follow(project_root, APPLY_WORKFLOW, env, gh, git, commit=promoted)
+        command = f"vecten deploy --env {env}" + (f" --commit {promoted}" if promoted else "")
+        followed = dispatch_and_follow(
+            project_root,
+            APPLY_WORKFLOW,
+            env,
+            gh,
+            git,
+            commit=promoted,
+            after_success=f"After success, `{command}` dispatches a new apply and records its "
+            "deployed commit in vecten.toml when it succeeds. Watching with gh alone leaves the "
+            "local deploy record unchanged.",
+        )
         try:
             deployed = check_commit(promoted or followed["head_sha"])
         except Failure:
@@ -704,7 +715,7 @@ def workflow_repository() -> str:
 @contextmanager
 def actions_view(
     gh: ToolRunner | None, git: ToolRunner, project_root: Path, ref: str | None
-) -> Iterator[ActionsView]:
+) -> Generator[ActionsView]:
     """The commit `ref` names, else the checked-out one, with the promotion order and the
     environment facts of the remote default branch's head, fetched here.
 
@@ -943,7 +954,17 @@ def promote_env(
     # The run ships the promoted commit's git sources, which CI fetches as a ship's own.
     shipped = read_commit_files(git, project_root, promoted, config.environments)
     warnings += require_ci_git_credential(project_root, config, env, gh, shipped)
-    followed = dispatch_and_follow(project_root, SHIP_WORKFLOW, env, gh, git, commit=promoted)
+    followed = dispatch_and_follow(
+        project_root,
+        SHIP_WORKFLOW,
+        env,
+        gh,
+        git,
+        commit=promoted,
+        after_success=f"After success, check `vecten promote --status`. If the local ship record "
+        f"is still owed, `vecten promote --env {env} --commit {promoted}` dispatches a new ship "
+        "and updates the local record on success.",
+    )
     # Only a fetched default branch shows the run read the identity's confirmation; without
     # it, the run may have finished green with no host shipped.
     if fetched:
