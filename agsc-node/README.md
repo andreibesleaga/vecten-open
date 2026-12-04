@@ -15,7 +15,8 @@ Delete it: remove this folder. Nothing outside it refers to it.
 
 The items are copies of the docs pages under the repository's Apache-2.0 licence. The text is the
 same; only these changes were made: links between pages and to files outside `docs/` were
-rewritten (`GLOSSARY.md` to `glossary.md`, `../x` to the file on GitHub), the anchors of three
+rewritten (`GLOSSARY.md` to `glossary.md`, `../x` to the file on GitHub at the commit being built;
+set `REPO_REF` to use another branch, tag or commit), the anchors of three
 `GLOSSARY.md#...` links were dropped because the glossary has no such headings, and three example
 addresses are written differently because the tool refuses e-mail addresses in a page: the
 invitation command reads `--email "$INVITEE_EMAIL"` (set the variable to the invitee's address),
@@ -26,6 +27,7 @@ links to them go to the file on GitHub: `extensions-private-git.md`, whose insta
 whose page is larger than the tool's limit of 100 KB for one HTML page.
 `README.md` of `docs/` is the home page.
 
-`site.base` is the placeholder `http://localhost/`; set the real address before publishing.
+`site.base` in `agsc.config.json` is the placeholder `http://localhost/`; set the real address there
+before publishing. The build gives the home page the same address.
 `.well-known/security.txt` points to the repository's private vulnerability reporting.
 The tool is young and has very few users; please judge the result for yourselves.

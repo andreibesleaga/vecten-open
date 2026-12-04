@@ -4,7 +4,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 AGSC="${AGSC:-npx --yes --package agentic-system-core@1.1.0 agsc}"
-REPO=https://github.com/vecten/vecten-open/blob/main
+# links that leave docs/ point at the commit being built, so they show the text that was built;
+# set REPO_REF (a branch, tag or commit) to point them elsewhere
+REPO_REF="${REPO_REF:-$(git rev-parse HEAD 2>/dev/null || echo main)}"
+REPO="https://github.com/vecten/vecten-open/blob/${REPO_REF}"
+# the home page must declare the same base as site.base in agsc.config.json, or the tool warns
+BASE=$(node -p 'require("./agsc.config.json").site.base')
 
 # edit FILE SCRIPT: one sed rewrite through a temporary file, because "sed -i" takes different
 # arguments in GNU sed (Linux) and BSD sed (macOS). The rewrites below use no GNU-only syntax.
@@ -15,7 +20,7 @@ $AGSC import ../docs --from okf --replace > /dev/null 2>&1
 
 # docs/README.md is the home page of the node (an item cannot be called index.md)
 {
-  printf -- '---\nspec_version: 1.1.0\nokf_version: "0.2"\nbase: http://localhost/\ntitle: Vecten Open documentation\n'
+  printf -- '---\nspec_version: 1.1.0\nokf_version: "0.2"\nbase: %s\ntitle: Vecten Open documentation\n' "$BASE"
   printf 'description: Index of the Vecten Open documentation, converted from the Markdown files in docs/ of the repository.\n---\n\n'
   cat ../docs/README.md
 } > content/index.md
